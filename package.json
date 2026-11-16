@@ -1,0 +1,1 @@
+{"name":"owngen-desktop","private":true,"version":"0.1.0","main":"main.cjs","scripts":{"build":"tsc --noEmit && esbuild studio.tsx --bundle --minify --outfile=studio.js"},"dependencies":{"react":"19.2.0","react-dom":"19.2.0"},"devDependencies":{"@types/react":"19.2.2","@types/react-dom":"19.2.2","typescript":"5.9.3","esbuild":"0.25.12"}}

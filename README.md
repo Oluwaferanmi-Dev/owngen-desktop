@@ -1,1 +1,2 @@
-# owngen-desktop
+# OwnGen desktop
+Internal Windows x64 feasibility build. Run bash build.sh with Node 22, npm, Python 3 and pip, zip, unzip, curl, and SHA256 utilities. Extract OwnGen-Windows-x64.zip into a writable folder. Run Setup.cmd online once to install GPU libraries and download the SD 1.5 model, then open OwnGen.exe, enter a prompt, and check Pictures/OwnGen for the PNG. Inference uses the local model with network access disabled at the model loader. Benchmark on the GTX 1080 and a 4 GB card before promising device support.
