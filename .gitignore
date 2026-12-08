@@ -4,3 +4,4 @@ out/
 studio.js
 *.zip
 __pycache__/
+.owngen-test/

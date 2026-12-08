@@ -1,9 +1,27 @@
-name: Windows prototype
-on: [push, workflow_dispatch]
+name: Windows build
+on:
+  push:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pillow
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: python3 tests/test_engine_torch.py
   package:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,4 +32,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: OwnGen-Windows-x64
-          path: out/
+          path: OwnGen-Windows-x64.zip
+          compression-level: 0

@@ -1,0 +1,82 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { EngineWorker } = require("../lib/worker.cjs");
+
+const engine = path.join(__dirname, "..", "engine.py");
+const mk = (env = {}) => new EngineWorker({ python: "python3", engine, cwd: os.tmpdir(), env: { OWNGEN_FAKE_ENGINE: "1", ...env } });
+const out = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "og-w-")), "x.png");
+const ok = { prompt: "a fox", width: 512, height: 512, steps: 5, guidance: 7, seed: 7, negative: "" };
+
+test("reports ready with GPU info and VRAM limits", async () => {
+  const w = mk();
+  const info = await w.start();
+  assert.equal(info.cuda, true);
+  assert.equal(info.limits.tier, "low");
+  w.stop();
+});
+test("generates a PNG, streams progress, returns the seed", async () => {
+  const w = mk(), file = out(), events = [];
+  const r = await w.generate(ok, file, (e) => events.push(e));
+  assert.equal(r.seed, 7);
+  assert.equal(fs.readFileSync(file).subarray(1, 4).toString(), "PNG");
+  assert.deepEqual(events.filter((e) => e.event === "progress").map((e) => e.step).slice(-1), [5]);
+  assert.ok(events.some((e) => e.stage === "generating"));
+  assert.equal(fs.existsSync(file + ".part"), false);
+  w.stop();
+});
+test("random seed is chosen when none is given and is reported", async () => {
+  const w = mk();
+  const r = await w.generate({ ...ok, seed: null }, out());
+  assert.ok(Number.isInteger(r.seed) && r.seed >= 0);
+  w.stop();
+});
+test("same seed gives identical output", async () => {
+  const w = mk(), a = out(), b = out();
+  await w.generate(ok, a); await w.generate(ok, b);
+  assert.ok(fs.readFileSync(a).equals(fs.readFileSync(b)));
+  w.stop();
+});
+test("cancel stops generation, leaves no file, and the worker stays usable", async () => {
+  const w = mk({ OWNGEN_FAKE_STEP_DELAY: "0.05" }), file = out();
+  const p = w.generate({ ...ok, steps: 60 }, file, (e) => { if (e.event === "progress" && e.step === 1) w.cancel(); });
+  await assert.rejects(p, (e) => e.code === "cancelled");
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(fs.existsSync(file + ".part"), false);
+  const r = await w.generate(ok, out());
+  assert.ok(r.path);
+  w.stop();
+});
+test("rejects sizes beyond the GPU tier", async () => {
+  const w = mk();
+  await assert.rejects(w.generate({ ...ok, width: 768, height: 768 }, out()), (e) => e.code === "too_large");
+  w.stop();
+});
+test("rejects bad parameters", async () => {
+  const w = mk();
+  await assert.rejects(w.generate({ ...ok, prompt: " " }, out()), (e) => e.code === "bad_params");
+  await assert.rejects(w.generate({ ...ok, steps: 999 }, out()), (e) => e.code === "bad_params");
+  await assert.rejects(w.generate({ ...ok, width: 515 }, out()), (e) => e.code === "bad_params");
+  w.stop();
+});
+test("surfaces out-of-memory and filtered errors with codes", async () => {
+  const w = mk();
+  await assert.rejects(w.generate({ ...ok, prompt: "__oom__" }, out()), (e) => e.code === "out_of_memory");
+  await assert.rejects(w.generate({ ...ok, prompt: "__filtered__" }, out()), (e) => e.code === "filtered");
+  assert.ok((await w.generate(ok, out())).path);
+  w.stop();
+});
+test("a crashed worker fails the request and restarts on the next one", async () => {
+  const w = mk({ OWNGEN_FAKE_STEP_DELAY: "0.2" });
+  const p = w.generate({ ...ok, steps: 30 }, out(), (e) => { if (e.event === "progress" && e.step === 1) w.child.kill("SIGKILL"); });
+  await assert.rejects(p, (e) => e.code === "worker_crashed");
+  const r = await w.generate(ok, out());
+  assert.ok(r.path);
+  w.stop();
+});
+test("reports a missing runtime clearly", async () => {
+  const w = new EngineWorker({ python: "/nonexistent/python", engine, cwd: os.tmpdir() });
+  await assert.rejects(w.generate(ok, out()), (e) => e.code === "runtime_missing");
+});

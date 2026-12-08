@@ -1,2 +1,30 @@
-const {contextBridge,ipcRenderer}=require("electron");
-contextBridge.exposeInMainWorld("studio",{generate:prompt=>ipcRenderer.invoke("generate",prompt)});
+const { contextBridge, ipcRenderer } = require("electron");
+
+const call = (name) => (...args) => ipcRenderer.invoke(name, ...args);
+const subscribe = (channel) => (fn) => {
+  const listener = (_e, payload) => fn(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+
+contextBridge.exposeInMainWorld("owngen", {
+  getState: call("state:get"),
+  refreshHardware: call("hardware:refresh"),
+  startSetup: call("setup:start"),
+  cancelSetup: call("setup:cancel"),
+  warmup: call("engine:warmup"),
+  generate: call("gen:start"),
+  cancelGeneration: call("gen:cancel"),
+  history: {
+    list: call("history:list"), image: call("history:image"), reveal: call("history:reveal"),
+    open: call("history:open"), saveAs: call("history:saveAs"), copy: call("history:copy"),
+    remove: call("history:remove"), clear: call("history:clear"),
+  },
+  openFolder: call("folder:open"),
+  setSettings: call("settings:set"),
+  openLink: call("link:open"),
+  copyDiagnostics: call("diagnostics:copy"),
+  onSetup: subscribe("setup:event"),
+  onGeneration: subscribe("gen:event"),
+  onEngine: subscribe("engine:status"),
+});
