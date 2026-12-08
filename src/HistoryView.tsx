@@ -78,7 +78,7 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
             <dt>Style</dt><dd>{state.presets.styles[item.style]?.label ?? item.style}</dd>
             <dt>Steps</dt><dd>{item.steps} · strength {item.guidance}</dd>
             <dt>Seed</dt><dd>{item.seed}</dd>
-            <dt>Time</dt><dd>{item.seconds}s</dd>
+            <dt>Time</dt><dd>{item.seconds.toFixed(1)}s</dd>
           </dl>
           <div className="actions stack">
             <Button variant="primary" icon="arrow" onClick={() => onUse(item)}>Use these settings</Button>

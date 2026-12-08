@@ -136,7 +136,7 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
           <figure className="result">
             <img src={result.src} alt={result.item.prompt} />
             <figcaption>
-              <span className="muted">{result.item.width}×{result.item.height} · seed {result.item.seed} · {result.item.seconds}s</span>
+              <span className="muted">{result.item.width}×{result.item.height} · seed {result.item.seed} · {result.item.seconds.toFixed(1)}s</span>
               <div className="actions">
                 <Button icon="download" onClick={() => act("", api().history.saveAs(result.item.id))}>Save as…</Button>
                 <Button icon="copy" onClick={() => act("Image copied", unwrap(api().history.copy(result.item.id)))}>Copy</Button>
