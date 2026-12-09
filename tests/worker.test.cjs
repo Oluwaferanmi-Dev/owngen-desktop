@@ -129,3 +129,28 @@ test("missing video add-on is reported", async () => {
   await assert.rejects(w.generateVideo(vok, ...outV()), (e) => e.code === "video_missing");
   w.stop();
 });
+test("startup timeout is logged with its reason and kept for diagnostics", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "og-hang-"));
+  const hang = path.join(dir, "hang.py");
+  fs.writeFileSync(hang, "import sys, time\nprint('[engine] importing torch', file=sys.stderr, flush=True)\ntime.sleep(60)\n");
+  const logs = [];
+  const log = { info: (m) => logs.push(m), warn: (m) => logs.push("WARN " + m) };
+  const w = new EngineWorker({ python: "python3", engine: hang, cwd: dir, log, startupMs: 1500 });
+  await assert.rejects(w.start(), (e) => e.code === "startup_timeout");
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(logs.some((l) => l === "engine: [engine] importing torch"), logs.join("\n"));
+  assert.ok(logs.some((l) => /startup timed out .*last output: \[engine\] importing torch/.test(l)), logs.join("\n"));
+  assert.ok(logs.some((l) => /engine exited \(killed: no "ready" after 2s\)/.test(l)), logs.join("\n"));
+  assert.equal(w.lastError.code, "startup_timeout");
+});
+test("stopping during startup settles start() instead of leaving it hanging", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "og-hang-"));
+  const hang = path.join(dir, "hang.py");
+  fs.writeFileSync(hang, "import time\ntime.sleep(60)\n");
+  const w = new EngineWorker({ python: "python3", engine: hang, cwd: dir, startupMs: 60000 });
+  const started = w.start();
+  await new Promise((r) => setTimeout(r, 300));
+  await w.stop();
+  await assert.rejects(started, (e) => e.code === "worker_crashed");
+  assert.equal(w.lastError, null);
+});

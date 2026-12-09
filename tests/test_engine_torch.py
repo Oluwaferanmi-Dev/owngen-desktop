@@ -342,5 +342,84 @@ class TorchVideoTests(unittest.TestCase):
         self.assertEqual(len(sent), 16 + 14)
 
 
+class StartupTests(unittest.TestCase):
+    """The Windows startup hang: never leave a blocking read pending on stdin, start reading only after ready."""
+
+    def engine(self):
+        tmp = Path(tempfile.mkdtemp())
+        return fresh_engine(tmp / "model")
+
+    def test_poll_lines_reads_only_when_data_is_waiting(self):
+        eng = self.engine()
+        chunks = [0, 0, b'{"cmd": "lo', 0, b'ad", "id": 1}\n{"cmd":', b' "cancel"}\n{"cmd": "x"}', OSError(109, "broken pipe")]
+        sleeps, reads = [], []
+
+        def peek():
+            c = chunks[0]
+            if isinstance(c, Exception):
+                raise c
+            return len(c) if c else 0
+
+        def read(n):
+            c = chunks.pop(0)
+            reads.append(n)
+            self.assertEqual(n, len(c))  # never asks for more than is waiting, so ReadFile cannot block
+            return c
+
+        def sleep(t):
+            sleeps.append(t)
+            chunks.pop(0)
+
+        lines = list(eng.poll_lines(peek, read, sleep=sleep))
+        self.assertEqual(lines, ['{"cmd": "load", "id": 1}', '{"cmd": "cancel"}', '{"cmd": "x"}'])
+        self.assertEqual(len(sleeps), 3)
+
+    def test_poll_lines_ends_on_empty_read(self):
+        eng = self.engine()
+        data = [b"a\n", b""]
+        self.assertEqual(list(eng.poll_lines(lambda: 1, lambda n: data.pop(0), sleep=lambda t: None)), ["a"])
+
+    def test_reader_starts_only_after_ready(self):
+        eng = self.engine()
+        order = []
+
+        class Backend:
+            def info(self):
+                order.append("info")
+                return {"cuda": True, "gpu": "Test GPU", "vram_mb": 4096}
+
+        def lines():
+            order.append("reader")
+            yield '{"cmd": "shutdown"}'
+
+        real = (eng.send, eng.stdin_lines, eng.TorchBackend)
+        eng.send = lambda obj: order.append(obj.get("event"))
+        eng.stdin_lines = lines
+        eng.TorchBackend = Backend
+        try:
+            eng.main()
+        finally:
+            eng.send, eng.stdin_lines, eng.TorchBackend = real
+        self.assertEqual(order[:3], ["info", "ready", "reader"])
+
+    def test_watchdog_dumps_stacks_when_stuck(self):
+        import subprocess
+        code = ("import sys, time; sys.path.insert(0, %r); import engine\n"
+                "def stuck_here():\n    time.sleep(1.6)\n"
+                "with engine.Watchdog(1):\n    stuck_here()\n") % str(ROOT)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                           env={**os.environ, "OWNGEN_FAKE_ENGINE": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("stuck_here", r.stderr)
+
+    def test_watchdog_is_silent_when_not_stuck(self):
+        import subprocess
+        code = ("import sys, time; sys.path.insert(0, %r); import engine\n"
+                "with engine.Watchdog(1):\n    pass\ntime.sleep(1.5)\n") % str(ROOT)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                           env={**os.environ, "OWNGEN_FAKE_ENGINE": "1"})
+        self.assertEqual(r.stderr.strip(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

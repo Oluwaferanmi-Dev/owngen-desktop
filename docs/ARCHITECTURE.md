@@ -43,6 +43,10 @@ Newline-delimited JSON. Requests: `load`, `generate{params,output}`, `generate_v
 Events: `ready`, `stage`, `progress`, `done`, `error{code,message}`.
 Error codes: `cuda_unavailable, out_of_memory, model_missing, model_invalid, libs_missing, too_large, bad_params, filtered, cancelled, worker_crashed, runtime_missing, video_missing, video_invalid, video_libs_missing`.
 `ready` carries `limits` and `video_limits`; a video `done` adds `poster, frames, fps, loop`.
+Windows: the engine never leaves a blocking read pending on its stdin pipe (it polls with PeekNamedPipe) and only starts
+reading after `ready`; a pending read on a synchronous pipe can block other operations on it and froze startup on a real
+RTX 3050 4 GB laptop (0.2.0). Startup and model loading run under a faulthandler watchdog that dumps all thread stacks to
+the log every 90 s while stuck; each startup step is logged with its duration (`[engine] …`).
 `OWNGEN_FAKE_ENGINE=1` swaps in a torch-free fake used by the automated tests.
 
 ## Not built yet

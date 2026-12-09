@@ -13,6 +13,7 @@ The log is at `%APPDATA%\OwnGen\logs\owngen.log` (it never contains your prompts
 | Windows is missing a component… | Install *Microsoft Visual C++ Redistributable (x64)* from microsoft.com, restart, **Try again**. |
 | PyTorch cannot use your GPU | Update the NVIDIA driver, restart, run setup again. |
 | Your GPU ran out of memory | Close games/video editors/browsers using the GPU, pick a smaller size or fewer steps. |
+| The image engine took too long to start | Copy diagnostics and send them: the log now shows which startup step it reached (importing torch, CUDA, loading the model) and, if it got stuck, where. Restarting the PC and trying again rules out a stuck driver. |
 | The image engine stopped unexpectedly | Usually a driver/memory fault. Update the driver and retry. |
 | The model could not be loaded / files damaged | Use **Repair setup** (re-checks every file by hash). |
 | Safety filter blocked this image | The model's built-in filter flagged the output. Reword the prompt. |

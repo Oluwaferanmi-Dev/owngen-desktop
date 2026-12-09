@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import traceback
+import faulthandler
 import zlib
 import struct
 import gc
@@ -56,6 +57,79 @@ class Cancelled(Exception):
 
 
 _send_lock = threading.Lock()
+STALL_DUMP_S = int(os.environ.get("OWNGEN_STALL_DUMP_S", "90"))
+
+
+def note(msg):
+    """Progress note for the log (stderr). Never include prompts here."""
+    print(f"[engine] {msg}", file=sys.stderr, flush=True)
+
+
+class Watchdog:
+    """While active, dump every thread's stack to stderr each `seconds` so a hang shows where it is stuck."""
+    def __init__(self, seconds=None):
+        self.seconds = seconds or STALL_DUMP_S
+
+    def __enter__(self):
+        try:
+            faulthandler.dump_traceback_later(self.seconds, repeat=True, file=sys.stderr)
+        except Exception:
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            faulthandler.cancel_dump_traceback_later()
+        except Exception:
+            pass
+        return False
+
+
+def poll_lines(peek, read, sleep=time.sleep, interval=0.05):
+    """Yield text lines from a pipe without ever leaving a blocking read pending.
+
+    On Windows the stdin pipe given to us is synchronous: while one thread waits in ReadFile on it, other
+    operations on that pipe (GetFileType, a child process inheriting it) block until the read returns. That
+    can freeze library code (torch/diffusers imports, model loading) for as long as no command arrives.
+    So we only read when PeekNamedPipe says data is waiting. `peek()` returns the bytes available, `read(n)`
+    returns up to n bytes; either raising OSError (e.g. broken pipe) or reading nothing ends the stream.
+    """
+    buf = b""
+    while True:
+        try:
+            avail = peek()
+            if not avail:
+                sleep(interval)
+                continue
+            data = read(avail)
+        except OSError:
+            break
+        if not data:
+            break
+        buf += data
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            yield line.decode("utf-8", "replace")
+    if buf.strip():
+        yield buf.decode("utf-8", "replace")
+
+
+def stdin_lines():
+    if os.name == "nt":
+        try:
+            import msvcrt
+            import _winapi
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            _winapi.PeekNamedPipe(handle, 0)  # raises if stdin is not a pipe (e.g. a console)
+        except Exception:
+            handle = None
+        if handle is not None:
+            note("command channel: polled pipe")
+            yield from poll_lines(lambda: _winapi.PeekNamedPipe(handle, 0)[0],
+                                  lambda n: _winapi.ReadFile(handle, n)[0])
+            return
+    for line in sys.stdin:
+        yield line
 
 
 def send(obj):
@@ -211,9 +285,16 @@ class TorchBackend:
         self.low = True
 
     def _import(self):
+        if self.torch is not None:
+            return self.torch
         try:
+            t0 = time.time()
+            note("importing torch")
             import torch  # noqa: F401
+            note(f"torch {getattr(torch, '__version__', '?')} imported in {time.time() - t0:.1f}s")
+            t0 = time.time()
             import diffusers  # noqa: F401
+            note(f"diffusers imported in {time.time() - t0:.1f}s")
         except ImportError as exc:
             if "DLL" in str(exc):
                 raise EngineError("libs_missing", "Windows is missing a component the GPU libraries need. "
@@ -225,9 +306,12 @@ class TorchBackend:
 
     def info(self):
         torch = self._import()
+        t0 = time.time()
         if not torch.cuda.is_available():
+            note("CUDA not available")
             return {"cuda": False, "gpu": None, "vram_mb": 0}
         props = torch.cuda.get_device_properties(0)
+        note(f"CUDA ready in {time.time() - t0:.1f}s: {props.name}, {props.total_memory // (1024 * 1024)} MB")
         return {"cuda": True, "gpu": props.name, "vram_mb": int(props.total_memory // (1024 * 1024))}
 
     def load(self, say):
@@ -240,6 +324,8 @@ class TorchBackend:
         if not (MODEL_DIR / "model_index.json").exists():
             raise EngineError("model_missing", "The model is not installed. Re-run setup.")
         say("loading")
+        t0 = time.time()
+        note("loading model")
         from diffusers import StableDiffusionPipeline
         try:
             pipe = StableDiffusionPipeline.from_pretrained(
@@ -254,6 +340,7 @@ class TorchBackend:
                 pipe.enable_vae_slicing()
             else:
                 pipe.to("cuda")
+            note(f"model loaded in {time.time() - t0:.1f}s ({'low-memory' if self.low else 'standard'} mode)")
         except EngineError:
             raise
         except Exception as exc:
@@ -409,7 +496,7 @@ def main():
     inbox = queue.Queue()
 
     def reader():
-        for line in sys.stdin:
+        for line in stdin_lines():
             line = line.strip()
             if not line:
                 continue
@@ -423,16 +510,22 @@ def main():
                 inbox.put(msg)
         inbox.put({"cmd": "shutdown"})
 
-    threading.Thread(target=reader, daemon=True).start()
-
     try:
-        info = backend.info()
+        faulthandler.enable(file=sys.stderr)  # native crashes (e.g. in a GPU driver) leave a traceback in the log
+    except Exception:
+        pass
+    note(f"starting (python {sys.version.split()[0]}, {'fake' if FAKE else 'torch'} backend)")
+    try:
+        with Watchdog():
+            info = backend.info()
     except EngineError as exc:
         send({"event": "fatal", "code": exc.code, "message": exc.message})
         info = {"cuda": False, "gpu": None, "vram_mb": 0}
     limits = limits_for(info["vram_mb"])
     vlimits = video_limits_for(info["vram_mb"])
     send({"event": "ready", **info, "limits": limits, "video_limits": vlimits})
+    # Start reading commands only now: the app sends none before "ready", and nothing touches stdin during startup.
+    threading.Thread(target=reader, daemon=True).start()
 
     while True:
         msg = inbox.get()
@@ -447,7 +540,8 @@ def main():
             if cmd == "ping":
                 send({"id": rid, "event": "pong"})
                 continue
-            backend.load(lambda s: send({"id": rid, "event": "stage", "stage": s}))
+            with Watchdog():
+                backend.load(lambda s: send({"id": rid, "event": "stage", "stage": s}))
             if cmd == "load":
                 send({"id": rid, "event": "loaded"})
                 continue

@@ -56,7 +56,8 @@ async function diagnostics() {
     `GPU ${hwNow.gpu ? `${hwNow.gpu.name}, ${hwNow.gpu.vramMb} MiB, driver ${hwNow.gpu.driver}` : "none detected"} · status ${hwNow.status}`,
     `Setup ${JSON.stringify(setup.state())} · video ${JSON.stringify({ ...setup.videoState(), labs: !!getSettings().labs?.video })}`,
     `Engine ${JSON.stringify(worker.info ? { cuda: worker.info.cuda, gpu: worker.info.gpu, vram_mb: worker.info.vram_mb } : null)}`,
-    "--- log ---", log.tail(40),
+    `Engine last error ${JSON.stringify(worker.lastError)}`,
+    "--- log ---", log.tail(80),
   ];
   return lines.join("\n");
 }
