@@ -2,7 +2,7 @@ export type Gpu = { name: string; vramMb: number; driver: string; capability: nu
 export type Limits = { tier: "low" | "standard"; maxPixels: number; maxSide: number };
 export type Hardware = {
   ok: boolean; status: string; title: string; detail: string;
-  gpu: Gpu | null; warnings: string[]; limits: Limits;
+  gpu: Gpu | null; warnings: string[]; limits: Limits; videoLimits: Limits;
 };
 export type QualityPreset = { label: string; steps: number; guidance: number };
 export type SizePreset = { label: string; width: number; height: number };
@@ -12,18 +12,26 @@ export type Presets = {
   sizes: Record<string, SizePreset>;
   styles: Record<string, StylePreset>;
   defaults: Form;
+  videoQuality: Record<string, QualityPreset>;
+  videoSizes: Record<string, SizePreset>;
+  video: { frames: number; fps: number };
 };
 export type Form = {
   prompt: string; negative: string; quality: string; size: string; style: string;
   steps: number; guidance: number; seed: number | null;
+  mode: "image" | "video"; videoQuality: string; videoSize: string; loop: boolean;
 };
+export type VideoState = { installed: boolean; downloadBytes: number };
+export type Settings = { form?: Partial<Form>; labs?: { video?: boolean } };
 export type SetupState = { libraries: boolean; model: boolean; ready: boolean };
 export type AppState = {
   version: string; hardware: Hardware; setup: SetupState; presets: Presets;
-  settings: { form?: Partial<Form> }; outputDir: string; root: string;
+  settings: Settings; outputDir: string; root: string; video: VideoState;
 };
 export type HistoryItem = {
   id: string; file: string; thumb: string | null; thumbSrc?: string | null; missing: boolean;
+  kind?: "image" | "video"; poster?: string; frames?: number; fps?: number; loop?: boolean;
+  videoQuality?: string; videoSize?: string;
   prompt: string; negative: string; quality: string; size: string; style: string;
   steps: number; guidance: number; seed: number; seconds: number; width: number; height: number;
   createdAt: string;
@@ -46,6 +54,10 @@ export interface OwnGenApi {
   cancelSetup(): Promise<Env<void>>;
   warmup(): Promise<Env<void>>;
   generate(form: Form): Promise<Env<{ item: HistoryItem; src: string }>>;
+  generateVideo(form: Form): Promise<Env<{ item: HistoryItem; src: string; poster: string }>>;
+  installVideo(opts?: { repair?: boolean }): Promise<Env<void>>;
+  videoState(): Promise<Env<VideoState>>;
+  onVideoSetup(fn: (e: SetupEvent) => void): () => void;
   cancelGeneration(): Promise<Env<void>>;
   history: {
     list(): Promise<Env<HistoryItem[]>>; image(id: string): Promise<Env<string>>;

@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld("owngen", {
   cancelSetup: call("setup:cancel"),
   warmup: call("engine:warmup"),
   generate: call("gen:start"),
+  generateVideo: call("gen:video"),
+  installVideo: call("video:install"),
+  videoState: call("video:state"),
+  onVideoSetup: subscribe("video:event"),
   cancelGeneration: call("gen:cancel"),
   history: {
     list: call("history:list"), image: call("history:image"), reveal: call("history:reveal"),

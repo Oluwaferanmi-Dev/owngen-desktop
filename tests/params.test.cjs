@@ -42,3 +42,18 @@ test("every preset size fits the largest tier and the smallest tier has at least
   for (const s of Object.values(p.SIZES)) assert.ok(p.sizeAllowed(s, std));
   assert.ok(p.sizeAllowed(p.SIZES.square, low));
 });
+
+test("video: tiers limit sizes; steps come from the video preset", () => {
+  const vlow = p.videoLimitsFor(4096), vstd = p.videoLimitsFor(8192);
+  const v = { ...p.DEFAULTS, prompt: "waves", style: "cinematic", videoQuality: "quick", videoSize: "landscape", loop: true };
+  const { engine, record } = p.buildVideo(v, vlow);
+  assert.equal(engine.steps, 12); assert.equal(engine.width, 512); assert.equal(engine.loop, true);
+  assert.match(engine.prompt, /^waves, cinematic/);
+  assert.equal(record.kind, "video"); assert.equal(record.prompt, "waves");
+  assert.throws(() => p.buildVideo({ ...v, videoSize: "square" }, vlow), /too large/);
+  assert.equal(p.buildVideo({ ...v, videoSize: "wide" }, vstd).engine.width, 640);
+  assert.throws(() => p.buildVideo({ ...v, videoQuality: "x" }, vstd));
+  assert.throws(() => p.buildVideo({ ...v, prompt: "" }, vstd));
+  for (const s of Object.values(p.VIDEO_SIZES)) assert.ok(p.sizeAllowed(s, vstd));
+  assert.ok(p.sizeAllowed(p.VIDEO_SIZES.small, vlow));
+});

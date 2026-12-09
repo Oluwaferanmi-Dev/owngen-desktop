@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, unwrap, errText } from "./api";
-import type { AppState, EngineStatus, Form, HistoryItem } from "./types";
+import type { AppState, EngineStatus, Form, HistoryItem, VideoState } from "./types";
+import { SettingsPanel } from "./SettingsPanel";
 import { SetupView } from "./SetupView";
 import { UnsupportedView } from "./UnsupportedView";
 import { StudioView } from "./StudioView";
@@ -18,12 +19,17 @@ export function App() {
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [count, setCount] = useState<number | null>(null);
   const [repair, setRepair] = useState(false);
+  const [labsVideo, setLabsVideo] = useState(false);
+  const [video, setVideo] = useState<VideoState>({ installed: false, downloadBytes: 0 });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const refresh = useCallback(async () => {
     try {
       const s = await unwrap(api().getState());
       setState(s);
+      setVideo(s.video);
+      setLabsVideo(!!s.settings.labs?.video);
       setForm((f) => f ?? sanitize({ ...s.presets.defaults, ...(s.settings.form || {}) }, s));
       setLoadError("");
     } catch (e) { setLoadError(errText(e)); }
@@ -33,6 +39,13 @@ export function App() {
 
   const ready = !!state && state.hardware.ok && state.setup.ready && !repair;
   useEffect(() => { if (ready) void api().warmup(); }, [ready]);
+
+  const toggleLabsVideo = (on: boolean) => {
+    setLabsVideo(on);
+    void api().setSettings({ labs: { video: on } });
+    if (!on && form?.mode === "video") updateForm({ ...form, mode: "image" });
+  };
+  const refreshVideo = useCallback(async () => { try { setVideo(await unwrap(api().videoState())); } catch {} }, []);
 
   const updateForm = (f: Form) => {
     setForm(f);
@@ -53,6 +66,11 @@ export function App() {
         </nav>
       )}
       <span className="spacer" />
+      <div className="settings-anchor">
+        <button type="button" className="icon-btn" aria-label="Settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((o) => !o)}><Icon name="gear" /></button>
+        {settingsOpen && <SettingsPanel version={state.version} labsVideo={labsVideo} onLabsVideo={toggleLabsVideo}
+          onRepair={() => { if (state.setup.ready) setRepair(true); }} onClose={() => setSettingsOpen(false)} />}
+      </div>
       {state.hardware.gpu && (
         <span className="gpu-chip" title={state.hardware.detail}>
           <span className={`dot ${engine?.status === "ready" ? "ok" : engine?.status === "loading" ? "busy" : engine?.status === "error" ? "bad" : ""}`} />
@@ -69,10 +87,20 @@ export function App() {
   else body = (
     <>
       <StudioView state={state} form={form} setForm={updateForm} engine={engine} hidden={tab !== "create"}
-        onGenerated={() => setCount((c) => (c ?? 0) + 1)} onRepair={() => setRepair(true)} />
+        onGenerated={() => setCount((c) => (c ?? 0) + 1)} onRepair={() => setRepair(true)}
+        labsVideo={labsVideo} video={video} onVideoInstalled={refreshVideo} />
       {tab === "history" && (
         <HistoryView state={state} onCount={setCount} onCreate={() => setTab("create")}
-          onUse={(i: HistoryItem) => { updateForm(sanitize({ ...form, prompt: i.prompt, negative: i.negative, quality: i.quality, size: i.size, style: i.style, steps: i.steps, guidance: i.guidance, seed: i.seed }, state)); setTab("create"); }} />
+          onUse={(i: HistoryItem) => {
+            const common = { ...form, prompt: i.prompt, negative: i.negative, style: i.style, guidance: i.guidance, seed: i.seed };
+            if (i.kind === "video") {
+              if (!labsVideo) toggleLabsVideo(true);
+              updateForm(sanitize({ ...common, mode: "video", videoQuality: i.videoQuality ?? form.videoQuality, videoSize: i.videoSize ?? form.videoSize, loop: !!i.loop }, state));
+            } else {
+              updateForm(sanitize({ ...common, mode: "image", quality: i.quality, size: i.size, steps: i.steps }, state));
+            }
+            setTab("create");
+          }} />
       )}
     </>
   );
@@ -81,11 +109,16 @@ export function App() {
 
 // Saved settings may predate a preset or come from a more capable GPU.
 function sanitize(f: Form, s: AppState): Form {
-  const sizes = s.presets.sizes, l = s.hardware.limits;
-  const fits = (k: string) => !!sizes[k] && sizes[k].width * sizes[k].height <= l.maxPixels && Math.max(sizes[k].width, sizes[k].height) <= l.maxSide;
+  const fitsIn = (sizes: AppState["presets"]["sizes"], l: AppState["hardware"]["limits"], k: string) =>
+    !!sizes[k] && sizes[k].width * sizes[k].height <= l.maxPixels && Math.max(sizes[k].width, sizes[k].height) <= l.maxSide;
+  const d = s.presets.defaults;
   return {
     ...f,
-    size: fits(f.size) ? f.size : "square",
+    size: fitsIn(s.presets.sizes, s.hardware.limits, f.size) ? f.size : "square",
+    videoSize: fitsIn(s.presets.videoSizes, s.hardware.videoLimits, f.videoSize) ? f.videoSize : "small",
+    videoQuality: s.presets.videoQuality[f.videoQuality] ? f.videoQuality : d.videoQuality,
+    mode: f.mode === "video" ? "video" : "image",
+    loop: !!f.loop,
     style: s.presets.styles[f.style] ? f.style : "none",
     quality: f.quality === "custom" || s.presets.quality[f.quality] ? f.quality : "balanced",
   };

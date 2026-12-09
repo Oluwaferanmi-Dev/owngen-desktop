@@ -13,7 +13,7 @@ curl -fsSL "$base/SHASUMS256.txt" -o cache/checksums
 unzip -qo "cache/$asset" -d out
 mv out/electron.exe out/OwnGen.exe
 rm -f out/resources/default_app.asar
-cp main.cjs preload.cjs package.json index.html studio.css studio.js engine.py model-manifest.json out/resources/app/
+cp main.cjs preload.cjs package.json index.html studio.css studio.js engine.py model-manifest.json video-manifest.json out/resources/app/
 cp -r lib assets out/resources/app/
 cp -r docs/user/. out/
 py=python-3.11.9-embed-amd64.zip

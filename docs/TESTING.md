@@ -54,8 +54,25 @@ Record results in the table at the end. Report failures with the output of **Cop
 2. Non-ASCII user name / path with spaces (e.g. `C:\Users\Zoë Okafor\OwnGen`) → setup and generation still work.
 3. Run two copies at once → the second just focuses the first window.
 
+## 8. Video (Labs)
+Run after §3 passes on the same machine. Video is off by default; turning it on must not affect images.
+1. Fresh install: Create screen shows **no** Image/Video switch. Settings (gear) → Labs → turn on **Video generation** → the switch appears. Turn off → it disappears; image generation still works.
+2. Video tab → **Download add-on (~1.7 GB)** → progress bar → card disappears. Cancel half-way, then start again → resumes. Close/reopen app → add-on still installed.
+3. First clip: "waves rolling onto a beach at sunset", Balanced, Small (384×384). Record: time to first clip (includes loading the motion model), time for the second clip, peak VRAM, peak **RAM** (Task Manager → Memory).
+4. On a **4 GB** card: Small, Landscape, Portrait should work; Square and Wide are disabled. Note whether any size runs out of memory.
+5. On a **6–8 GB+** card: every size × Quick/Balanced/Detailed. Note time per clip.
+6. **Switching:** make an image, then a video, then an image again. Record how long each switch takes and whether anything errors (the image and video pipelines swap on the GPU).
+7. **Cancel** a video mid-way → stops within a few seconds, no file saved, next video works.
+8. Output: MP4 in `Pictures\OwnGen`, plays in Windows Media Player / Photos, **and** after sending to a phone via WhatsApp (and in a browser). Check "Smooth loop" clips play forward then back (about 3.75 s).
+9. History: video tile shows a poster frame with a film badge; detail plays the clip; **Save as…** saves .mp4; **Use these settings** switches back to Video with the same prompt/seed; "Copy image" is not offered.
+10. Same seed + same settings twice → the same clip.
+11. Damage test: delete `video\diffusion_pytorch_model.safetensors`, generate a video → "Repair the video add-on" card → Repair → works.
+12. Quality sanity: motion is visible and mostly coherent; note flicker, frozen clips, or black frames (black = safety filter).
+
 ## Results template
 | Machine | GPU / VRAM / driver | RAM | Windows | Setup time | 1st image | Later image (512², Balanced) | Peak VRAM | Result / notes |
 |---|---|---|---|---|---|---|---|---|
 
-Only combinations that pass §1–§4 may be listed as "supported" on the website. The 4 GB target is **not** confirmed until a 4 GB card passes §3.
+Video results (one row per machine/size): | Machine | GPU / VRAM | RAM | Size | Quality | 1st clip | Later clip | Peak VRAM | Peak RAM | Notes |
+
+Only combinations that pass §1–§4 may be listed as "supported" on the website. The 4 GB target is **not** confirmed until a 4 GB card passes §3. Video stays labelled Labs until §8 passes on both a 4 GB and an 8 GB card.

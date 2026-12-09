@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install pillow
+      - run: pip install pillow numpy imageio-ffmpeg==0.8.2
       - run: npm ci
       - run: npm run build
       - run: npm test
@@ -29,6 +29,14 @@ jobs:
         with:
           node-version: 22
       - run: bash build.sh
+      - name: Check the package contains the app files
+        run: |
+          unzip -l OwnGen-Windows-x64.zip > files.txt
+          for f in OwnGen.exe resources/app/main.cjs resources/app/engine.py resources/app/studio.js \
+                   resources/app/model-manifest.json resources/app/video-manifest.json \
+                   resources/app/lib/setup.cjs runtime/python.exe README-FIRST.txt; do
+            grep -q "$f\$" files.txt || { echo "missing from package: $f"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: OwnGen-Windows-x64

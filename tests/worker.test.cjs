@@ -80,3 +80,52 @@ test("reports a missing runtime clearly", async () => {
   const w = new EngineWorker({ python: "/nonexistent/python", engine, cwd: os.tmpdir() });
   await assert.rejects(w.generate(ok, out()), (e) => e.code === "runtime_missing");
 });
+
+// ---- video (Labs): fake engine encodes a real MP4 with imageio-ffmpeg
+const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "og-vdir-"));
+fs.writeFileSync(path.join(videoDir, "config.json"), "{}");
+const vok = { prompt: "waves", width: 384, height: 384, steps: 4, guidance: 7.5, seed: 3, negative: "", loop: false };
+const mkv = (env = {}) => mk({ OWNGEN_VIDEO_DIR: videoDir, ...env });
+const outV = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "og-v-")); return [path.join(d, "x.mp4"), path.join(d, "p", "poster.png")]; };
+
+test("ready reports video limits", async () => {
+  const w = mkv();
+  const info = await w.start();
+  assert.deepEqual(info.video_limits, { tier: "low", max_pixels: 512 * 384, max_side: 512 });
+  w.stop();
+});
+test("generates an MP4 and a poster, with progress", async () => {
+  const w = mkv(), [file, poster] = outV(), events = [];
+  const r = await w.generateVideo(vok, file, poster, (e) => events.push(e));
+  assert.equal(r.frames, 16); assert.equal(r.fps, 8); assert.equal(r.poster, poster);
+  assert.equal(fs.readFileSync(file).subarray(4, 8).toString(), "ftyp", "is an MP4");
+  assert.equal(fs.readFileSync(poster).subarray(1, 4).toString(), "PNG");
+  assert.ok(events.some((e) => e.event === "progress" && e.step === 4));
+  assert.equal(fs.readdirSync(path.dirname(file)).filter((f) => f.includes(".part")).length, 0);
+  w.stop();
+});
+test("loop option makes a longer (ping-pong) clip", async () => {
+  const w = mkv(), [a, pa] = outV(), [b, pb] = outV();
+  await w.generateVideo(vok, a, pa); await w.generateVideo({ ...vok, loop: true }, b, pb);
+  assert.ok(fs.statSync(b).size > fs.statSync(a).size);
+  w.stop();
+});
+test("video sizes beyond the tier are refused; image limits are unaffected", async () => {
+  const w = mkv();
+  await assert.rejects(w.generateVideo({ ...vok, width: 512, height: 512 }, ...outV()), (e) => e.code === "too_large");
+  assert.ok((await w.generate(ok, out())).path, "512x512 image still fine");
+  w.stop();
+});
+test("video cancel leaves no files and the worker keeps working", async () => {
+  const w = mkv({ OWNGEN_FAKE_STEP_DELAY: "0.05" }), [file, poster] = outV();
+  const p = w.generateVideo({ ...vok, steps: 40 }, file, poster, (e) => { if (e.event === "progress" && e.step === 1) w.cancel(); });
+  await assert.rejects(p, (e) => e.code === "cancelled");
+  assert.equal(fs.existsSync(file), false);
+  assert.ok((await w.generateVideo(vok, ...outV())).path);
+  w.stop();
+});
+test("missing video add-on is reported", async () => {
+  const w = mk({ OWNGEN_VIDEO_DIR: "/nonexistent" });
+  await assert.rejects(w.generateVideo(vok, ...outV()), (e) => e.code === "video_missing");
+  w.stop();
+});

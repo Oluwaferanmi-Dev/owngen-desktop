@@ -16,6 +16,11 @@ The log is at `%APPDATA%\OwnGen\logs\owngen.log` (it never contains your prompts
 | The image engine stopped unexpectedly | Usually a driver/memory fault. Update the driver and retry. |
 | The model could not be loaded / files damaged | Use **Repair setup** (re-checks every file by hash). |
 | Safety filter blocked this image | The model's built-in filter flagged the output. Reword the prompt. |
+| I can't see the Video option | Video is a Labs feature and off by default: gear icon → Labs → turn on **Video generation**. |
+| The video add-on is not installed / video model could not be loaded / video encoder is missing | Open the Video tab and choose **Repair** (or **Download add-on**). It re-checks and re-downloads only damaged files. |
+| Video: your GPU ran out of memory | Video needs more memory than images. Close other GPU apps, choose the Small size and Quick quality. On 4 GB cards only the smaller sizes are offered. |
+| Videos are very slow | Expected on 4–5 GB cards (low-memory mode moves parts of the model between RAM and GPU). Use Quick + Small. |
+| Video plays on PC but not on my phone | Report it with the clip — OwnGen writes standard H.264 MP4, which should play everywhere. |
 | Windows SmartScreen warns about OwnGen.exe | The preview build is unsigned. Choose *More info → Run anyway* only if you downloaded it from the official page. |
 
 Moving or uninstalling: OwnGen is portable. Close it and delete its folder (and `%APPDATA%\OwnGen` for settings/history).

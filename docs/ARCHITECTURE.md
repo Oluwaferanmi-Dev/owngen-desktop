@@ -13,6 +13,7 @@ OwnGen.exe (Electron)            runtime/ (embedded Python 3.11 + pip; libs inst
  ├ preload.cjs  narrow typed API (contextIsolation, sandbox, strict CSP)
  └ src/*.tsx → studio.js  React UI: Setup, Unsupported, Studio (Create), History
 engine.py   long-lived worker: loads the model once, streams progress, cancellable
+video/      optional add-on: AnimateDiff motion adapter + .owngen-video.json marker (installed from the Video tab)
 ```
 
 ## Decisions
@@ -25,14 +26,23 @@ engine.py   long-lived worker: loads the model once, streams progress, cancellab
   below 6 GB → CPU offload, max 512×640; 6 GB and up → fully on GPU, max 768×768.
 - **GPU support gate** (hardware.cjs): ≥ ~4 GB VRAM, driver ≥ 452.39 (CUDA 11.8 wheels), compute capability ≥ 5.0.
   This is a *gate*, not a promise that every such card works; confirmed cards come from real testing.
+- **Video is a Labs feature, off by default** (`settings.labs.video`; `gen:video` refuses when off). It is an optional add-on
+  (`video-manifest.json`, `setup.runVideo`: disk → `imageio-ffmpeg` pip install → motion model download, same resumable/SHA-256
+  downloader). The engine builds `AnimateDiffPipeline.from_pipe(sd_pipe, motion_adapter)` so the SD 1.5 weights are shared,
+  not loaded twice. `from_pipe` does not move offload hooks, so `_activate("image"|"video")` re-arms CPU offload on low-VRAM
+  cards or parks the inactive UNet on the CPU on bigger cards. With < 12 GB system RAM the video pipeline is dropped after
+  each clip. Clips: 16 frames at 8 fps, `decode_chunk_size=4`; the SD safety checker runs on the first, middle and last frame.
+  MP4: libx264, yuv420p, crf 18, faststart (via imageio-ffmpeg); "Smooth loop" appends the reversed frames (ping-pong).
+  Video size limits: `videoLimitsFor` (params.cjs) / `video_limits_for` (engine.py) — < 6 GB: max 512×384 area; else 512×512 area, 640 px side.
 - **Everything the UI needs goes through `window.owngen`**; handlers return `{ok,value}|{ok:false,code,message}`.
   The renderer cannot open arbitrary URLs or paths.
 - **Privacy:** engine runs with HF/transformers offline flags; the log never contains prompts.
 
 ## Engine protocol (engine.py ⇄ worker.cjs)
-Newline-delimited JSON. Requests: `load`, `generate{params,output}`, `cancel`, `shutdown`.
+Newline-delimited JSON. Requests: `load`, `generate{params,output}`, `generate_video{params,output,poster}`, `cancel`, `shutdown`.
 Events: `ready`, `stage`, `progress`, `done`, `error{code,message}`.
-Error codes: `cuda_unavailable, out_of_memory, model_missing, model_invalid, libs_missing, too_large, bad_params, filtered, cancelled, worker_crashed, runtime_missing`.
+Error codes: `cuda_unavailable, out_of_memory, model_missing, model_invalid, libs_missing, too_large, bad_params, filtered, cancelled, worker_crashed, runtime_missing, video_missing, video_invalid, video_libs_missing`.
+`ready` carries `limits` and `video_limits`; a video `done` adds `poster, frames, fps, loop`.
 `OWNGEN_FAKE_ENGINE=1` swaps in a torch-free fake used by the automated tests.
 
 ## Not built yet

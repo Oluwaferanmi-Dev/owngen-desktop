@@ -20,7 +20,7 @@ let win = null;
 let hw = null;            // last hardware assessment
 let setupAbort = null;
 let generating = false;
-let history, settingsFile, worker, setup;
+let history, settingsFile, worker, setup, dataDir;
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 const outputDir = () => path.join(app.getPath("pictures"), "OwnGen");
@@ -54,7 +54,7 @@ async function diagnostics() {
     `OwnGen ${app.getVersion()} · Electron ${process.versions.electron} · ${os.type()} ${os.release()} ${os.arch()}`,
     `RAM ${(os.totalmem() / 1024 ** 3).toFixed(1)} GB · free disk ${(((hardware.freeBytes(paths.root)) || 0) / 1024 ** 3).toFixed(1)} GB`,
     `GPU ${hwNow.gpu ? `${hwNow.gpu.name}, ${hwNow.gpu.vramMb} MiB, driver ${hwNow.gpu.driver}` : "none detected"} · status ${hwNow.status}`,
-    `Setup ${JSON.stringify(setup.state())}`,
+    `Setup ${JSON.stringify(setup.state())} · video ${JSON.stringify({ ...setup.videoState(), labs: !!getSettings().labs?.video })}`,
     `Engine ${JSON.stringify(worker.info ? { cuda: worker.info.cuda, gpu: worker.info.gpu, vram_mb: worker.info.vram_mb } : null)}`,
     "--- log ---", log.tail(40),
   ];
@@ -66,8 +66,9 @@ function registerIpc() {
     hw = hw || (await hardware.probe());
     return {
       version: app.getVersion(), hardware: hw, setup: setup.state(),
-      presets: { quality: params.QUALITY, sizes: params.SIZES, styles: params.STYLES, defaults: params.DEFAULTS },
-      settings: getSettings(), outputDir: outputDir(), root: paths.root,
+      presets: { quality: params.QUALITY, sizes: params.SIZES, styles: params.STYLES, defaults: params.DEFAULTS,
+        videoQuality: params.VIDEO_QUALITY, videoSizes: params.VIDEO_SIZES, video: params.VIDEO },
+      settings: getSettings(), outputDir: outputDir(), root: paths.root, video: setup.videoState(),
     };
   });
   handle("hardware:refresh", async () => { hw = await hardware.probe(); return hw; });
@@ -81,6 +82,44 @@ function registerIpc() {
     setup.run({ emit: (e) => send("setup:event", e), signal: setupAbort.signal, repair: !!(opts && opts.repair) }).catch(() => {});
   });
   handle("setup:cancel", async () => { setupAbort?.abort(); });
+
+  // Video add-on (Labs)
+  handle("video:install", async (opts) => {
+    if (setup.isRunning()) return;
+    if (generating) throw Object.assign(new Error("Wait for the current generation to finish."), { code: "busy" });
+    await worker.stop();
+    setupAbort = new AbortController();
+    setup.runVideo({ emit: (e) => send("video:event", e), signal: setupAbort.signal, repair: !!(opts && opts.repair) }).catch(() => {});
+  });
+  handle("video:state", async () => setup.videoState());
+
+  handle("gen:video", async (input) => {
+    if (!getSettings().labs?.video) throw Object.assign(new Error("Turn on video in Labs first."), { code: "disabled" });
+    if (generating) throw Object.assign(new Error("Something is already being generated."), { code: "busy" });
+    if (setup.isRunning()) throw Object.assign(new Error("Setup is still running."), { code: "busy" });
+    if (!setup.state().ready) throw Object.assign(new Error("Finish setup first."), { code: "not_ready" });
+    if (!setup.videoState().installed) throw Object.assign(new Error("Install the video add-on first."), { code: "video_missing" });
+    hw = hw || (await hardware.probe());
+    if (!hw.ok) throw Object.assign(new Error(hw.detail), { code: hw.status });
+    const { engine, record } = params.buildVideo(input, hw.videoLimits);
+    generating = true;
+    try {
+      await fsp.mkdir(outputDir(), { recursive: true });
+      const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+      const id = crypto.randomBytes(2).toString("hex");
+      const file = path.join(outputDir(), `OwnGen-${stamp}-${id}.mp4`);
+      const poster = path.join(dataDir, "posters", `${stamp}-${id}.png`);
+      const done = await worker.generateVideo(engine, file, poster, (e) => send("gen:event", e));
+      const item = await history.add({ ...record, file: done.path, poster: done.poster, seed: done.seed, seconds: done.seconds,
+        width: engine.width, height: engine.height, frames: done.frames, fps: done.fps });
+      return { item: { ...item, missing: false }, src: await dataUrl(done.path, "video/mp4"), poster: await dataUrl(done.poster, "image/png") };
+    } catch (err) {
+      if (err.code === "filtered") err.message = "The safety filter blocked this video. Try rewording your prompt.";
+      throw err;
+    } finally {
+      generating = false;
+    }
+  });
 
   handle("engine:warmup", async () => {
     if (!setup.state().ready || generating) return;
@@ -125,7 +164,7 @@ function registerIpc() {
   handle("history:image", async (id) => {
     const item = history.get(id);
     if (!item || !fs.existsSync(item.file)) throw Object.assign(new Error("This image file was moved or deleted."), { code: "missing" });
-    return dataUrl(item.file, "image/png");
+    return dataUrl(item.file, item.kind === "video" ? "video/mp4" : "image/png");
   });
   handle("history:reveal", async (id) => {
     const item = history.get(id);
@@ -139,7 +178,8 @@ function registerIpc() {
   handle("history:saveAs", async (id) => {
     const item = history.get(id);
     if (!item || !fs.existsSync(item.file)) throw Object.assign(new Error("This image file was moved or deleted."), { code: "missing" });
-    const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(item.file), filters: [{ name: "PNG image", extensions: ["png"] }] });
+    const filters = item.kind === "video" ? [{ name: "MP4 video", extensions: ["mp4"] }] : [{ name: "PNG image", extensions: ["png"] }];
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(item.file), filters });
     if (r.canceled || !r.filePath) return false;
     await fsp.copyFile(item.file, r.filePath);
     return true;
@@ -147,6 +187,7 @@ function registerIpc() {
   handle("history:copy", async (id) => {
     const item = history.get(id);
     if (!item || !fs.existsSync(item.file)) throw Object.assign(new Error("This image file was moved or deleted."), { code: "missing" });
+    if (item.kind === "video") throw Object.assign(new Error("Videos can’t be copied to the clipboard. Use Save as instead."), { code: "unsupported" });
     clipboard.writeImage(nativeImage.createFromPath(item.file));
   });
   handle("history:remove", async (id, deleteFile) => {
@@ -183,11 +224,12 @@ function createWindow() {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   const data = process.env.OWNGEN_USER_DATA || app.getPath("userData");
+  dataDir = data;
   log.init(path.join(data, "logs"));
   log.info(`OwnGen ${app.getVersion()} starting (root ${paths.root})`);
   settingsFile = path.join(data, "settings.json");
   history = createHistory({ file: path.join(data, "history.json"), thumbDir: path.join(data, "thumbs"), makeThumb });
-  worker = new EngineWorker({ python: paths.python, engine: paths.engine, cwd: paths.root, env: { OWNGEN_MODEL_DIR: paths.model }, log });
+  worker = new EngineWorker({ python: paths.python, engine: paths.engine, cwd: paths.root, env: { OWNGEN_MODEL_DIR: paths.model, OWNGEN_VIDEO_DIR: paths.video, OWNGEN_RAM_MB: String(Math.round(os.totalmem() / 1024 ** 2)) }, log });
   setup = createSetup({ paths, hardware, log });
   registerIpc();
   createWindow();

@@ -12,6 +12,10 @@ const log = { info() {}, warn() {}, error() {} };
 const GB = 1024 ** 3;
 const okHw = hardware.assess([{ name: "GTX 1650", vramMb: 4096, driver: "552.22", capability: 7.5 }], 16 * GB);
 const files = { "model_index.json": crypto.randomBytes(500), "unet/w.safetensors": crypto.randomBytes(400_000) };
+const vfiles = { "config.json": crypto.randomBytes(50), "diffusion_pytorch_model.safetensors": crypto.randomBytes(300_000) };
+const served = { ...files, ...Object.fromEntries(Object.entries(vfiles).map(([k, v]) => ["v/" + k, v])) };
+const manifestOf = (base, fl) => ({ revision: "r1", license: "x", url: base,
+  files: Object.entries(fl).map(([p, b]) => ({ path: p, size: b.length, sha256: crypto.createHash("sha256").update(b).digest("hex") })) });
 
 async function env({ hw = okHw, free = 100 * GB, pipMode = "ok", slow = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "og-s-"));
@@ -23,7 +27,7 @@ case "$*" in
 esac
 `, { mode: 0o755 });
   const server = http.createServer((req, res) => {
-    const f = files[decodeURIComponent(req.url.slice(1))];
+    const f = served[decodeURIComponent(req.url.slice(1))];
     if (!f) { res.statusCode = 404; return res.end(); }
     const m = /bytes=(\d+)-/.exec(req.headers.range || ""), from = m ? +m[1] : 0;
     res.writeHead(m ? 206 : 200);
@@ -31,15 +35,17 @@ esac
     res.end(f.subarray(from));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const manifest = { revision: "r1", license: "x", url: `http://127.0.0.1:${server.address().port}/`,
-    files: Object.entries(files).map(([p, b]) => ({ path: p, size: b.length, sha256: crypto.createHash("sha256").update(b).digest("hex") })) };
-  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest));
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifestOf(base, files)));
+  fs.writeFileSync(path.join(dir, "vmanifest.json"), JSON.stringify(manifestOf(base + "v/", vfiles)));
   const paths = { root: dir, python: stub, model: path.join(dir, "model"), librariesMarker: path.join(dir, "runtime", ".libs.json"),
-    modelMarker: path.join(dir, "model", ".model.json"), manifest: path.join(dir, "manifest.json") };
+    modelMarker: path.join(dir, "model", ".model.json"), manifest: path.join(dir, "manifest.json"),
+    video: path.join(dir, "video"), videoMarker: path.join(dir, "video", ".video.json"), videoManifest: path.join(dir, "vmanifest.json") };
   const setup = create({ paths, hardware: { probe: async () => hw, freeBytes: () => free }, log });
   const events = [];
   const run = (signal) => setup.run({ emit: (e) => events.push(e), signal });
-  return { dir, paths, setup, events, run, close: () => { server.closeAllConnections(); server.close(); } };
+  const runVideo = (opts = {}) => setup.runVideo({ emit: (e) => events.push(e), ...opts });
+  return { dir, paths, setup, events, run, runVideo, close: () => { server.closeAllConnections(); server.close(); } };
 }
 const steps = (events, id) => events.filter((e) => e.type === "step" && e.id === id).map((e) => e.status);
 
@@ -127,5 +133,38 @@ test("a DLL load failure is explained as a missing Visual C++ component", async 
   const orig = fs.readFileSync(e.paths.python, "utf8");
   fs.writeFileSync(e.paths.python, orig.replace('*import*) [ "ok" = "nocuda" ]', '*import*) echo "ImportError: DLL load failed while importing fbgemm: WinError 126" >&2; exit 1 #'));
   await assert.rejects(e.run(), (err) => err.code === "vc_redist_missing" && /Visual C\+\+/.test(err.message));
+  e.close();
+});
+
+test("video add-on: needs main setup first, then installs encoder + motion model", async () => {
+  const e = await env();
+  await assert.rejects(e.runVideo(), (err) => err.code === "not_ready");
+  await e.run();
+  assert.equal(e.setup.videoState().installed, false);
+  assert.ok(e.setup.videoState().downloadBytes > 0);
+  e.events.length = 0;
+  await e.runVideo();
+  assert.equal(e.setup.videoState().installed, true);
+  for (const id of ["v-disk", "v-encoder", "v-model"]) assert.equal(steps(e.events, id).at(-1), "done");
+  assert.ok(fs.readFileSync(path.join(e.paths.video, "diffusion_pytorch_model.safetensors")).equals(vfiles["diffusion_pytorch_model.safetensors"]));
+  e.close();
+});
+test("video add-on: damaged file is detected; repair restores it", async () => {
+  const e = await env();
+  await e.run(); await e.runVideo();
+  const f = path.join(e.paths.video, "diffusion_pytorch_model.safetensors");
+  const bad = Buffer.from(fs.readFileSync(f)); bad[5] ^= 0xff; fs.writeFileSync(f, bad);   // same size, wrong content
+  assert.equal(e.setup.videoState().installed, true, "size check alone cannot see it");
+  await e.runVideo({ repair: true });
+  assert.ok(fs.readFileSync(f).equals(vfiles["diffusion_pytorch_model.safetensors"]));
+  assert.equal(e.setup.videoState().installed, true);
+  e.close();
+});
+test("video add-on: not enough disk space", async () => {
+  const e = await env();
+  await e.run();
+  const tight = create({ paths: e.paths, hardware: { probe: async () => okHw, freeBytes: () => 0.1 * GB }, log });
+  await assert.rejects(tight.runVideo({ emit() {} }), (err) => err.code === "disk_space");
+  assert.equal(fs.existsSync(e.paths.video), false);
   e.close();
 });

@@ -11,7 +11,7 @@ class OOM(RuntimeError):
     pass
 
 
-def install_stubs(vram_mb=4096, cuda=True, oom=False, nsfw=False):
+def install_stubs(vram_mb=4096, cuda=True, oom=False, nsfw=False, frame_nsfw=False):
     from PIL import Image
     torch = types.ModuleType("torch")
     torch.float16 = "fp16"
@@ -27,13 +27,26 @@ def install_stubs(vram_mb=4096, cuda=True, oom=False, nsfw=False):
 
     state = types.SimpleNamespace(calls=[], pipe=None)
 
+    class Module:
+        def __init__(self, name): self.name = name; self.device = "cpu"
+        def to(self, d=None, dtype=None):
+            if d: self.device = d
+            return self
+        def parameters(self): yield types.SimpleNamespace(device="cuda")
+
     class Pipe:
-        def __init__(self): self._interrupt = False; self.mode = None
+        def __init__(self):
+            self._interrupt = False; self.mode = None; self.offloads = 0
+            self.unet = Module("unet"); self.safety_checker = Module("safety")
+            self.scheduler = types.SimpleNamespace(config={"beta_schedule": "scaled_linear"})
+        def run_safety_checker(self, image, device, dtype):
+            state.checked = len(image)
+            return image, [frame_nsfw] * len(image)
         def set_progress_bar_config(self, **k): pass
-        def enable_model_cpu_offload(self): self.mode = "offload"
+        def enable_model_cpu_offload(self): self.mode = "offload"; self.offloads += 1
         def enable_attention_slicing(self): pass
         def enable_vae_slicing(self): pass
-        def to(self, d): self.mode = d; return self
+        def to(self, d): self.mode = d; self.unet.to(d); return self
         def __call__(self, prompt, negative_prompt=None, width=512, height=512, num_inference_steps=5,
                      guidance_scale=7.5, generator=None, callback_on_step_end=None):
             if oom:
@@ -53,13 +66,54 @@ def install_stubs(vram_mb=4096, cuda=True, oom=False, nsfw=False):
             state.pipe = Pipe(); state.kw = kw
             return state.pipe
     diffusers.StableDiffusionPipeline = SD
+
+    import numpy as np
+
+    class VideoPipe:
+        def __init__(self, base, adapter):
+            self._interrupt = False; self.mode = None; self.offloads = 0
+            self.unet = Module("motion-unet"); self.base = base; self.scheduler = None
+        def set_progress_bar_config(self, **k): pass
+        def enable_vae_slicing(self): pass
+        def enable_attention_slicing(self): pass
+        def enable_model_cpu_offload(self): self.mode = "offload"; self.offloads += 1
+        def to(self, d): self.mode = d; self.unet.to(d); return self
+        def __call__(self, prompt, negative_prompt=None, num_frames=16, width=384, height=384, num_inference_steps=4,
+                     guidance_scale=7.5, generator=None, output_type="np", callback_on_step_end=None, decode_chunk_size=16):
+            if oom:
+                raise OOM("CUDA out of memory")
+            state.vcalls.append(dict(prompt=prompt, seed=generator.seed, frames=num_frames, chunk=decode_chunk_size, w=width, h=height))
+            for i in range(num_inference_steps):
+                if self._interrupt:
+                    break
+                callback_on_step_end(self, i, 0, {})
+            frames = np.random.default_rng(1).random((1, num_frames, height, width, 3), dtype=np.float32)
+            return types.SimpleNamespace(frames=frames)
+
+    class AD:
+        @staticmethod
+        def from_pipe(pipe, motion_adapter=None):
+            state.vpipe = VideoPipe(pipe, motion_adapter)
+            return state.vpipe
+    class MA:
+        @staticmethod
+        def from_pretrained(path, **kw): state.adapter_kw = kw; return "adapter"
+    class Sched:
+        @staticmethod
+        def from_config(cfg, **kw): return types.SimpleNamespace(config={**cfg, **kw})
+    diffusers.AnimateDiffPipeline = AD
+    diffusers.MotionAdapter = MA
+    diffusers.EulerAncestralDiscreteScheduler = Sched
+    state.vcalls = []
     sys.modules["torch"] = torch
     sys.modules["diffusers"] = diffusers
     return state
 
 
-def fresh_engine(model_dir):
+def fresh_engine(model_dir, video_dir=None, ram_mb=16384):
     os.environ["OWNGEN_MODEL_DIR"] = str(model_dir)
+    os.environ["OWNGEN_VIDEO_DIR"] = str(video_dir or model_dir.parent / "video")
+    os.environ["OWNGEN_RAM_MB"] = str(ram_mb)
     os.environ.pop("OWNGEN_FAKE_ENGINE", None)
     sys.modules.pop("engine", None)
     import engine
@@ -165,6 +219,127 @@ class TorchBackendTests(unittest.TestCase):
                     dict(width=768, height=768), dict(seed=-1)):
             with self.assertRaises(engine.EngineError):
                 engine.validate({**dict(prompt="x", width=512, height=512), **bad}, lim)
+
+
+class TorchVideoTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        (self.tmp / "model").mkdir(); (self.tmp / "model" / "model_index.json").write_text("{}")
+        (self.tmp / "video").mkdir(); (self.tmp / "video" / "config.json").write_text("{}")
+
+    def backend(self, ram_mb=16384, **stub):
+        state = install_stubs(**stub)
+        engine = fresh_engine(self.tmp / "model", self.tmp / "video", ram_mb)
+        b = engine.TorchBackend()
+        b.load(lambda s: None)
+        return engine, b, state
+
+    def vparams(self, engine, vram=4096, **over):
+        p = dict(prompt="waves", width=384, height=384, steps=3, guidance=7.5, seed=9, loop=False)
+        p.update(over)
+        return engine.validate_video(p, engine.video_limits_for(vram))
+
+    def run_video(self, engine, b, p, cancelled=lambda: False, progress=lambda s, t: None):
+        out, poster = self.tmp / "v.mp4", self.tmp / "poster.png"
+        b.generate_video(p, out, poster, progress, cancelled)
+        return out, poster
+
+    def test_video_writes_mp4_and_poster_with_motion_adapter(self):
+        engine, b, st = self.backend()
+        out, poster = self.run_video(engine, b, self.vparams(engine))
+        self.assertEqual(out.read_bytes()[4:8], b"ftyp")
+        from PIL import Image
+        with Image.open(poster) as im:
+            self.assertEqual(im.size, (384, 384))
+        call = st.vcalls[0]
+        self.assertEqual((call["seed"], call["frames"], call["w"]), (9, 16, 384))
+        self.assertLessEqual(call["chunk"], 4, "VAE decodes in small chunks to save memory")
+        self.assertEqual(st.vpipe.scheduler.config["beta_schedule"], "linear")
+        self.assertEqual(st.checked, 3, "safety checker sees first, middle, last frame")
+
+    def test_low_vram_rearms_offload_when_switching_modes(self):
+        engine, b, st = self.backend()
+        img_offloads = st.pipe.offloads
+        self.run_video(engine, b, self.vparams(engine))
+        self.assertEqual(st.vpipe.offloads, 1)
+        b.generate(dict(prompt="x", negative="", width=512, height=512, steps=2, guidance=7, seed=1),
+                   self.tmp / "i.png", lambda *a: None, lambda: False)
+        self.assertEqual(st.pipe.offloads, img_offloads + 1, "image pipeline offload re-armed")
+        self.run_video(engine, b, self.vparams(engine))
+        self.assertEqual(st.vpipe.offloads, 2)
+
+    def test_big_gpu_moves_inactive_unet_off_gpu(self):
+        engine, b, st = self.backend(vram_mb=12288)
+        self.run_video(engine, b, self.vparams(engine, vram=12288, width=640, height=384))
+        self.assertEqual(st.pipe.unet.device, "cpu")
+        self.assertEqual(st.vpipe.unet.device, "cuda")
+        b.generate(dict(prompt="x", negative="", width=512, height=512, steps=2, guidance=7, seed=1),
+                   self.tmp / "i.png", lambda *a: None, lambda: False)
+        self.assertEqual(st.vpipe.unet.device, "cpu")
+        self.assertEqual(st.pipe.unet.device, "cuda")
+
+    def test_low_ram_frees_video_pipeline_when_back_to_images(self):
+        engine, b, st = self.backend(ram_mb=8192)
+        self.run_video(engine, b, self.vparams(engine))
+        self.assertIsNotNone(b.vpipe)
+        b.generate(dict(prompt="x", negative="", width=512, height=512, steps=2, guidance=7, seed=1),
+                   self.tmp / "i.png", lambda *a: None, lambda: False)
+        self.assertIsNone(b.vpipe)
+
+    def test_safety_filter_blocks_video(self):
+        engine, b, _ = self.backend(frame_nsfw=True)
+        with self.assertRaises(engine.EngineError) as c:
+            self.run_video(engine, b, self.vparams(engine))
+        self.assertEqual(c.exception.code, "filtered")
+        self.assertFalse((self.tmp / "v.mp4").exists())
+
+    def test_video_cancel_and_oom(self):
+        engine, b, _ = self.backend()
+        flag = {"v": False}
+        with self.assertRaises(engine.Cancelled):
+            self.run_video(engine, b, self.vparams(engine, steps=20), cancelled=lambda: flag["v"],
+                           progress=lambda s, t: flag.update(v=True))
+        engine, b, _ = self.backend(oom=True)
+        with self.assertRaises(engine.EngineError) as c:
+            self.run_video(engine, b, self.vparams(engine))
+        self.assertEqual(c.exception.code, "out_of_memory")
+
+    def test_missing_video_addon(self):
+        engine, b, _ = self.backend()
+        (self.tmp / "video" / "config.json").unlink()
+        with self.assertRaises(engine.EngineError) as c:
+            self.run_video(engine, b, self.vparams(engine))
+        self.assertEqual(c.exception.code, "video_missing")
+
+    def test_video_limits_and_validation(self):
+        engine, _, _ = self.backend()
+        self.assertEqual(engine.video_limits_for(4096), {"tier": "low", "max_pixels": 512 * 384, "max_side": 512})
+        self.assertEqual(engine.video_limits_for(8192)["max_side"], 640)
+        with self.assertRaises(engine.EngineError):
+            self.vparams(engine, width=512, height=512)
+        with self.assertRaises(engine.EngineError):
+            self.vparams(engine, steps=51)
+
+    def test_loop_pingpong_frame_count(self):
+        engine, _, _ = self.backend()
+        sent = []
+        import imageio_ffmpeg
+        real = imageio_ffmpeg.write_frames
+        def spy(*a, **k):
+            g = real(*a, **k)
+            class W:
+                def send(self, x):
+                    if x is not None: sent.append(1)
+                    return g.send(x)
+                def close(self): g.close()
+            return W()
+        imageio_ffmpeg.write_frames = spy
+        try:
+            frames = [bytes(8 * 8 * 3)] * 16
+            engine.encode_mp4(frames, 8, 8, self.tmp / "l.mp4", loop=True)
+        finally:
+            imageio_ffmpeg.write_frames = real
+        self.assertEqual(len(sent), 16 + 14)
 
 
 if __name__ == "__main__":

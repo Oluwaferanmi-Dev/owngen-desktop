@@ -59,6 +59,7 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
               <button type="button" className={`tile ${i.id === selected ? "on" : ""}`} onClick={() => setSelected(i.id)} aria-label={`Open image: ${i.prompt}`}>
                 {i.missing ? <span className="tile-missing"><Icon name="alert" /> File moved</span>
                   : i.thumbSrc ? <img src={i.thumbSrc} alt="" loading="lazy" /> : <span className="tile-missing"><Icon name="image" /></span>}
+                {i.kind === "video" && <span className="tile-badge" aria-label="Video"><Icon name="play" size={12} /> {((i.frames ?? 16) / (i.fps ?? 8)).toFixed(0)}s</span>}
                 <span className="tile-cap">{i.prompt}</span>
               </button>
             </li>
@@ -69,11 +70,14 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
         <aside className="detail" aria-label="Image details">
           <div className="detail-head"><strong>Details</strong><Button variant="ghost" icon="x" aria-label="Close details" onClick={close} /></div>
           <div className="detail-img">
-            {full?.src ? <img src={full.src} alt={item.prompt} /> : full?.error ? <Notice kind="warn">{full.error}</Notice> : <span className="spinner big" />}
+            {full?.src ? (item.kind === "video"
+              ? <video src={full.src} autoPlay loop muted playsInline controls aria-label={item.prompt} />
+              : <img src={full.src} alt={item.prompt} />) : full?.error ? <Notice kind="warn">{full.error}</Notice> : <span className="spinner big" />}
           </div>
           <p className="detail-prompt">{item.prompt}</p>
           <dl className="facts">
             <dt>Created</dt><dd>{when(item.createdAt)}</dd>
+            <dt>Type</dt><dd>{item.kind === "video" ? `Video · ${item.frames} frames${item.loop ? " · loop" : ""}` : "Image"}</dd>
             <dt>Size</dt><dd>{item.width}×{item.height}</dd>
             <dt>Style</dt><dd>{state.presets.styles[item.style]?.label ?? item.style}</dd>
             <dt>Steps</dt><dd>{item.steps} · strength {item.guidance}</dd>
@@ -83,10 +87,10 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
           <div className="actions stack">
             <Button variant="primary" icon="arrow" onClick={() => onUse(item)}>Use these settings</Button>
             <Button icon="download" disabled={item.missing} onClick={() => act("", api().history.saveAs(item.id))}>Save as…</Button>
-            <Button icon="copy" disabled={item.missing} onClick={() => act("Image copied", unwrap(api().history.copy(item.id)))}>Copy image</Button>
+            {item.kind !== "video" && <Button icon="copy" disabled={item.missing} onClick={() => act("Image copied", unwrap(api().history.copy(item.id)))}>Copy image</Button>}
             <Button icon="folder" onClick={() => act("", api().history.reveal(item.id))}>Show in folder</Button>
             <Button variant="ghost" icon="x" onClick={async () => { await act("Removed from history", api().history.remove(item.id, false)); close(); await load(); }}>Remove from history</Button>
-            {!item.missing && <ConfirmButton label="Delete image file" confirmLabel="Move file to Recycle Bin" onConfirm={async () => { await act("Moved to Recycle Bin", api().history.remove(item.id, true)); close(); await load(); }} />}
+            {!item.missing && <ConfirmButton label={item.kind === "video" ? "Delete video file" : "Delete image file"} confirmLabel="Move file to Recycle Bin" onConfirm={async () => { await act("Moved to Recycle Bin", api().history.remove(item.id, true)); close(); await load(); }} />}
           </div>
         </aside>
       )}
