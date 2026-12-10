@@ -3,7 +3,7 @@
 **Status (2026-12-10):** research done, plus a small proof run on a CPU-only Linux machine. Nothing is built in the
 app yet. Owner decisions so far: images come first; video stays inside the $29.99 licence; **video is for 6 GB cards and
 up**. 4 GB cards get video only if the test kit shows it works without trouble; otherwise they see a plain "video needs a
-6 GB card" message.
+6 GB card" message. **Text-to-video only**: OwnGen will not animate pictures (owner decision, 2026-12-10).
 
 Labels used below: **tested** = run here and seen working; **from docs** = the engine's own documentation or the model
 card; **estimate** = worked out from other numbers, not measured; **unknown** = needs a real GPU.
@@ -14,11 +14,12 @@ card; **estimate** = worked out from other numbers, not measured; **unknown** = 
   `POST /sdcpp/v1/vid_gen` job with the same start / progress / cancel flow the image code uses, and it returns one
   finished file (WebM, animated WebP or AVI). **Tested.**
 - Recommended model: **FastWan2.2-TI2V-5B** (Wan 2.2 TI2V 5B distilled to 3 steps by the FastVideo team, Apache-2.0).
-  It does text-to-video and picture-to-video. A 2-second 832×480 clip from a text prompt came out clean on the CPU
-  proof run. **Tested** (CPU only).
+  OwnGen uses it for text-to-video only. A 2-second 832×480 clip from a text prompt came out clean on the CPU proof run.
+  **Tested** (CPU only).
 - The **tiny decoder TAEHV** (`taew2_2`, 22 MB, MIT) makes the last step about 10× faster than the 1.4 GB Wan 2.2 VAE and
   needs far less memory, with a small loss of sharpness. **Tested** (CPU only).
-- Video pack download: about **7.8 GB** (9.2 GB if the full VAE turns out to be needed). RAM in use during a 2-second
+- Video pack download: about **7.8 GB**. The 1.4 GB Wan 2.2 VAE is not needed: text-to-video only decodes, and TAEHV
+  does that. RAM in use during a 2-second
   clip: 8.6 GiB. **Tested** (CPU only; on a GPU most of the weights still sit in RAM because of `--offload-to-cpu`).
 - Speed on David's RTX 3050 4 GB, **estimate**: about 11 s for the 3 drawing steps of a 2-second 832×480 clip, so well under
   a minute per clip if memory fits. Whether it fits in 4 GB is **unknown**.
@@ -53,7 +54,7 @@ Other engine facts:
 | `Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors` | hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF @ 9873ba17 | 660,874,456 | Apache-2.0 (tag) |
 | `umt5-xxl-encoder-Q4_K_M.gguf` | city96/umt5-xxl-encoder-gguf @ b535255b | 3,655,145,312 | Apache-2.0 |
 | `taew2_2.safetensors` | madebyollin/taehv (GitHub, `main`; pin a commit before shipping) | 22,848,048 | MIT |
-| `wan2.2_vae.safetensors` (only if needed) | Comfy-Org/Wan_2.2_ComfyUI_Repackaged @ 5df3a4a3 | 1,409,400,960 | Apache-2.0 |
+| `wan2.2_vae.safetensors` (not needed for text-to-video; only if TAEHV quality is judged too soft) | Comfy-Org/Wan_2.2_ComfyUI_Repackaged @ 5df3a4a3 | 1,409,400,960 | Apache-2.0 |
 
 SHA-256: 5B Q4_K_M `95b19697…52655e2`, FastWan LoRA `79290493…4e2f681c`, UMT5 Q4_K_M `17cf97a5…67584a40`,
 TAEHV `b84609b2…a1f5325`, Wan 2.2 VAE `e40321bd…5fed156` (full values in the setup manifest when it is built).
@@ -85,7 +86,7 @@ The CPU times say nothing about GPU speed. They do show the relative cost: one v
 3.6 s: ~11 s of drawing for a 2-second clip, plus prompt reading, decoding and loading. A 5-second clip (81 frames) is
 2.5× the frames and more than 2.5× the work (attention grows faster than length).
 
-**Picture-to-video jump:** frame 1 is the input picture; from frame 2 on, the generated clip is slightly reframed and
+**Picture-to-video jump (out of scope now — OwnGen is text-to-video only; kept for the record):** frame 1 is the input picture; from frame 2 on, the generated clip is slightly reframed and
 more saturated, then steady. It is the same with the full VAE and with the picture pre-cropped to the exact size, so it
 is not the tiny decoder or the crop. The engine docs say the FastWan 3-step picture mode is the engine's own extension,
 not checked against the original FastWan pipeline. Options: (a) drop the first frame, so the clip starts from a close
@@ -103,24 +104,23 @@ slower) for picture mode only. Decide after the GPU tests.
    ships no codec. Whether Electron 39 on Windows offers that encoder must be checked on Windows (a GitHub Actions
    Windows runner can do this for free). Fallback: save WebM only.
 4. **Safety.** Run the existing ViT filter on sampled frames (for example every 4th frame plus the last); block the clip if
-   any frame is flagged. Picture-to-video adds deepfake risk: option to allow animating only pictures made in OwnGen
-   (OwnGen writes its name into every PNG it saves). Owner decision.
+   any frame is flagged. Text-to-video only means users cannot feed in photos of real people, which removes the main
+   deepfake route.
 5. **RAM and disk.** 16 GB RAM machines are fine for a 2-second clip (8.6 GiB peak); 8 GB RAM machines should not get
-   video. Video adds ~8 GB of disk.
+   video. Video adds ~7.8 GB of disk.
 6. **Licences** to add to THIRD_PARTY_NOTICES when video ships: Wan 2.2 and FastWan (Apache-2.0), UMT5-XXL encoder
    (Apache-2.0), TAEHV (MIT).
 
 ## 6. Plan
 
 1. **Done:** research and CPU proof (this document).
-2. **Video test kit** (like the Z-Image kit): downloads the pack above and makes 2-second and 5-second clips, text and
-   picture, at 640×352 and 832×480, mainly on the RTX 4060 laptop (8 GB, plus a 6 GB budget run with `--max-vram`), with
+2. **Video test kit** (like the Z-Image kit): downloads the pack above and makes 2-second and 5-second clips from text
+   prompts, at 640×352 and 832×480, mainly on the RTX 4060 laptop (8 GB, plus a 6 GB budget run with `--max-vram`), with
    one short run on David's 3050 (4 GB). Records time, GPU memory, RAM and any crash; includes the Windows MP4 encoder
    check. Runs only after the image tests are finished.
-3. **Decide** from the kit: sizes and clip lengths per card (6 GB and 8 GB+), whether 4 GB is offered, TAEHV or full VAE,
-   first-frame fix.
+3. **Decide** from the kit: sizes and clip lengths per card (6 GB and 8 GB+), whether 4 GB is offered, TAEHV or full VAE.
 4. **Build in the app:** a Video tab, off by default at first; an optional "Video pack" download in Settings (image-only
-   users never download it); an "Animate" button on pictures in History; clips in History with a poster frame; safety
+   users never download it); clips in History with a poster frame; safety
    filter on frames; MP4 export if step 3 confirms it; engine model switching or unloading between image and video.
 5. **Test and release** on the same cards, then update the website and supported-card list.
 
