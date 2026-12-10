@@ -1,49 +1,132 @@
-# Video generation — plan (Labs)
+# Video generation — research and plan (new engine)
 
-> **Update (2026-12-10, OwnGen 0.4.0): retired with the old engine.** The Labs video feature below ran AnimateDiff on
-> Stable Diffusion 1.5 inside the Python engine. 0.4.0 replaces that engine with stable-diffusion.cpp and Z-Image-Turbo,
-> so the video add-on, its download and its UI were removed. Old video items still show in History. Video can return on the
-> new engine (stable-diffusion.cpp supports Wan 2.2 and LTX video models); that needs its own model choice, licence check and
-> hardware test. The notes below describe the 0.3 design and are kept for reference.
+**Status (2026-12-10):** research done, plus a small proof run on a CPU-only Linux machine. Nothing is built in the
+app yet. Owner decisions so far: images come first; video stays inside the $29.99 licence; **video is for 6 GB cards and
+up**. 4 GB cards get video only if the test kit shows it works without trouble; otherwise they see a plain "video needs a
+6 GB card" message.
 
-**Status:** being built behind a **Labs switch, off by default**. Not verified on a real GPU. Not to be advertised or sold
-until the hardware check (step 8) passes and the open items below are cleared. Still-image V1 must not depend on it.
+Labels used below: **tested** = run here and seen working; **from docs** = the engine's own documentation or the model
+card; **estimate** = worked out from other numbers, not measured; **unknown** = needs a real GPU.
 
-## Decisions (owner, 2026-12-09)
-- Model: **AnimateDiff motion adapter v1-5-3** on top of the Stable Diffusion 1.5 model OwnGen already installs.
-- Output: **MP4 (H.264)**, plus a loop option.
-- Delivery: a separate, optional **Video add-on** download in the app. Image-only users never download it.
-- Pricing / whether video is included in the $29.99 licence: **open**.
+## 1. Summary
 
-## Why AnimateDiff first
-| Model | GPU memory | Extra download | Licence | Verdict |
-|---|---|---|---|---|
-| AnimateDiff (SD 1.5 motion adapter) | lowest; 4 GB unproven | ~1.7 GB (reuses SD 1.5) | code Apache-2.0; **HF weights repo has no licence tag — confirm** | first |
-| Wan 2.1 T2V 1.3B | 8.19 GB (vendor figure) | much larger | Apache-2.0 | later "HD video" for 8 GB+ |
-| CogVideoX-2B | heavy/slow on small cards | large | Apache-2.0 | alternative to Wan |
-| Stable Video Diffusion, LTX-Video | high | 30 GB+ repos | custom licences | skip |
+- The engine OwnGen already ships (stable-diffusion.cpp `master-1218-1f84309`) can make video. Its server has a
+  `POST /sdcpp/v1/vid_gen` job with the same start / progress / cancel flow the image code uses, and it returns one
+  finished file (WebM, animated WebP or AVI). **Tested.**
+- Recommended model: **FastWan2.2-TI2V-5B** (Wan 2.2 TI2V 5B distilled to 3 steps by the FastVideo team, Apache-2.0).
+  It does text-to-video and picture-to-video. A 2-second 832×480 clip from a text prompt came out clean on the CPU
+  proof run. **Tested** (CPU only).
+- The **tiny decoder TAEHV** (`taew2_2`, 22 MB, MIT) makes the last step about 10× faster than the 1.4 GB Wan 2.2 VAE and
+  needs far less memory, with a small loss of sharpness. **Tested** (CPU only).
+- Video pack download: about **7.8 GB** (9.2 GB if the full VAE turns out to be needed). RAM in use during a 2-second
+  clip: 8.6 GiB. **Tested** (CPU only; on a GPU most of the weights still sit in RAM because of `--offload-to-cpu`).
+- Speed on David's RTX 3050 4 GB, **estimate**: about 11 s for the 3 drawing steps of a 2-second 832×480 clip, so well under
+  a minute per clip if memory fits. Whether it fits in 4 GB is **unknown**.
 
-Expectations: ~2-second clips (16 frames at 8 fps), modest resolution, some flicker. Not comparable to large hosted video models.
+## 2. What the engine supports (checked in the shipped binary and its docs at the pinned commit)
 
-## Build steps
-1. Labs switch (settings panel), off by default; Image/Video mode on the Create screen only when enabled.
-2. Engine (`engine.py`): `generate_video` command using `AnimateDiffPipeline.from_pipe(sd_pipe, motion_adapter=…)`;
-   progress/cancel; same VRAM tiers with smaller video sizes on low-memory cards; re-arm CPU offload when switching
-   image↔video (from_pipe does not manage offload hooks); free the video pipeline on PCs with < 12 GB RAM; run the
-   existing SD safety checker on sampled frames; MP4 via imageio-ffmpeg; poster frame for history.
-3. Optional **Video add-on** setup: pinned motion adapter (SHA-256, resume) + pinned `imageio-ffmpeg`; disk check; repair.
-4. Create screen: Image | Video switch, video quality and size presets, loop option, inline video preview, Save as / Show in folder.
-5. History: video entries with poster thumbnail and play badge; playable in the details panel; reuse settings.
-6. Tests: fake-engine video, stubbed-torch engine tests, Electron end-to-end (including real MP4 playback).
-7. CI + package build.
-8. **Real-GPU check (owner's hardware):** time per clip, peak VRAM/RAM, quality, 20-clip stability, on 4 GB and 8 GB+.
-   Sets the minimum GPU we promise for video (proposal: "6 GB+ recommended" until 4 GB is proven).
-9. Then: website copy, pricing, content-policy wording for video, supported-GPU list.
+| Family | Sizes | Verdict for OwnGen |
+|---|---|---|
+| **Wan 2.2 TI2V 5B / FastWan 3-step** | 5B; text encoder UMT5-XXL; Wan 2.2 VAE or TAEHV | **Pick.** Apache-2.0, fits the RAM/VRAM budget, 3 steps |
+| Wan 2.1 T2V 1.3B (+ VACE 1.3B) | 1.3B; UMT5-XXL; Wan 2.1 VAE | Fallback for 4 GB if 5B does not fit. 480p, 20+ steps with CFG, so slower per clip |
+| Wan 2.1 / 2.2 14B (T2V, I2V, A14B MoE, S2V) | 14B (A14B = two 14B experts) | Too heavy for 4–8 GB cards and 16 GB RAM |
+| LingBot-Video Dense 1.3B / MoE 30B-A3B | 1.3B; Qwen3-VL-4B text encoder | Apache-2.0, small, but built for robotics ("embodied") video and expects structured JSON prompts from a rewriter model. Not for ordinary users |
+| LTX-2.3 / LTX-2.5 | 22B + Gemma 12B text encoder | Too heavy; licence needs a paid licence above $10M revenue |
+| HunyuanVideo 1.5 | 8.3B + Qwen2.5-VL 7B | Too heavy for the target cards (licence not checked) |
+| MiniMax-H3 / HyperFlow H3 (video + audio) | 33B, ~42 GB download | Far too heavy; licence terms contested |
+| AnimateDiff (SD 1.5) | — | Only through DGL scripts, not the video API; quality was the 0.3 problem |
 
-## Open items before selling video
-- Confirm the AnimateDiff motion-adapter **weights licence** permits commercial use.
-- **ffmpeg / H.264:** imageio-ffmpeg is BSD-2, but its bundled ffmpeg binary has its own (GPL) licence and H.264 is
-  patent-encumbered. Users download it from PyPI at setup (OwnGen does not redistribute it). Get a legal view; fallback
-  is WebM/animated WebP output.
-- Check the signed agreement covers video, or agree the scope change in writing.
-- Content policy: video raises impersonation risk; the safety checker runs on frames, but policy wording must cover video.
+Other engine facts:
+- **Output formats:** `webm` (VP8, built in), `webp` (animated), `avi` built in. `mp4` only through an external FFmpeg
+  program, which OwnGen will not ship (H.264 patents, FFmpeg licensing). **From docs, webm tested.**
+- **Frame counts** are rounded up to 4n+1 for Wan (33 frames = 2.06 s at 16 fps; 81 frames = 5.06 s). **From docs, tested.**
+- **Model switching:** the server can select a different model per request ("recipes"), so images and video might share
+  one engine process. **From docs, untested.** With 16 GB RAM the image pack (~6–11 GB) and the video pack (~8 GB) cannot
+  both stay loaded, so the app must unload one before using the other (`--weight-residency-ttl`, or restart the engine).
+- **LoRA on quantized models** works in "forward" mode (applied during each step). **Tested.**
+
+## 3. Candidate files (pinned, checked by SHA-256 during the proof run)
+
+| File | Source (HF repo @ commit) | Size | Licence |
+|---|---|---|---|
+| `Wan2.2-TI2V-5B-Q4_K_M.gguf` | QuantStack/Wan2.2-TI2V-5B-GGUF @ 57437632 | 3,433,116,000 | Apache-2.0 |
+| `Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors` | hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF @ 9873ba17 | 660,874,456 | Apache-2.0 (tag) |
+| `umt5-xxl-encoder-Q4_K_M.gguf` | city96/umt5-xxl-encoder-gguf @ b535255b | 3,655,145,312 | Apache-2.0 |
+| `taew2_2.safetensors` | madebyollin/taehv (GitHub, `main`; pin a commit before shipping) | 22,848,048 | MIT |
+| `wan2.2_vae.safetensors` (only if needed) | Comfy-Org/Wan_2.2_ComfyUI_Repackaged @ 5df3a4a3 | 1,409,400,960 | Apache-2.0 |
+
+SHA-256: 5B Q4_K_M `95b19697…52655e2`, FastWan LoRA `79290493…4e2f681c`, UMT5 Q4_K_M `17cf97a5…67584a40`,
+TAEHV `b84609b2…a1f5325`, Wan 2.2 VAE `e40321bd…5fed156` (full values in the setup manifest when it is built).
+
+Notes:
+- The FastWan LoRA is a third-party extraction of the official FastWan weights. Cleaner option before release: convert the
+  official `FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers` transformer (10 GB, Apache-2.0) to one merged GGUF with the
+  engine's own `convert` mode and host it in a free Hugging Face repo owned by OwnGen. That removes the dependency on a
+  third party and the per-step LoRA cost. Needs an owner decision (it creates an OwnGen HF account; no cost).
+- **Rejected:** `quanhaol/Wan2.2-TI2V-5B-Turbo` (4-step). Its source repo states no licence and ships a pickle (`model.pt`);
+  one repackager says CC BY-NC-SA (non-commercial). Not usable in a paid app.
+
+## 4. Proof run (CPU only: 4-core Xeon 2.3 GHz, 15 GB RAM, no GPU; engine `sd-server` Linux build of the pinned commit)
+
+All runs: FastWan preset (LCM, 3 steps, CFG 1, sigmas 1, 0.757, 0.522, 0), 16 fps, through `POST /sdcpp/v1/vid_gen`.
+
+| Run | Size, frames | Decoder | Prompt | Drawing (3 steps) | Decode | Peak RAM | Result |
+|---|---|---|---|---|---|---|---|
+| Text → video | 320×192, 17 | Wan 2.2 VAE | 10.5 s | 23 s | 305 s | 11.0 GiB | Mush: far below the model's trained size |
+| Text → video | 832×480, 33 | TAEHV | 9.9 s | 240 s | 28.8 s | 8.6 GiB | **Good**: a fox trotting through falling snow, steady motion |
+| Picture → video | 832×480, 33 | TAEHV | 10.1 s | 240 s | 31.2 s | 8.6 GiB | Good motion, but a visible **jump after the first frame** |
+| Picture → video | 832×480, 9 | Wan 2.2 VAE | 9.9 s | 72 s | 1,108 s | 11.9 GiB | Same jump (encode 29 s with the full VAE) |
+| Picture → video, picture pre-cropped to 832×480 | 832×480, 9 | TAEHV | 10.3 s | 73 s | 9.0 s | 7.8 GiB | Same jump |
+
+The CPU times say nothing about GPU speed. They do show the relative cost: one video step at 832×480×33 costs about
+1.4× one Z-Image step at 768×768 on the same CPU (80 s vs 57 s).
+
+**GPU estimate (unverified):** David's RTX 3050 4 GB runs a Z-Image step in about 2.6 s, so a video step would be about
+3.6 s: ~11 s of drawing for a 2-second clip, plus prompt reading, decoding and loading. A 5-second clip (81 frames) is
+2.5× the frames and more than 2.5× the work (attention grows faster than length).
+
+**Picture-to-video jump:** frame 1 is the input picture; from frame 2 on, the generated clip is slightly reframed and
+more saturated, then steady. It is the same with the full VAE and with the picture pre-cropped to the exact size, so it
+is not the tiny decoder or the crop. The engine docs say the FastWan 3-step picture mode is the engine's own extension,
+not checked against the original FastWan pipeline. Options: (a) drop the first frame, so the clip starts from a close
+match of the picture (cheap, recommended to try first); (b) use the base Wan 2.2 5B (20 steps with CFG, roughly 13×
+slower) for picture mode only. Decide after the GPU tests.
+
+## 5. Open questions (need real hardware or a decision)
+
+1. **Minimum card.** Owner decision: 6 GB and up. Nobody on the test team has a 6 GB card yet; the engine's
+   `--max-vram` budget can make the 8 GB RTX 4060 behave roughly like a 6 GB card (an approximation, since it limits the
+   managed weights, not every buffer). One short run on David's 4 GB card shows whether 4 GB is worth offering at all.
+2. **Speed** on the RTX 3050 4 GB and RTX 4060 8 GB, for 2-second and 5-second clips.
+3. **MP4 export.** WhatsApp and phones handle MP4 (H.264) far better than WebM. The plan is to encode MP4 inside the
+   app with Windows' own H.264 encoder through WebCodecs (`VideoEncoder`, `avc1`), plus a small MIT MP4 muxer, so OwnGen
+   ships no codec. Whether Electron 39 on Windows offers that encoder must be checked on Windows (a GitHub Actions
+   Windows runner can do this for free). Fallback: save WebM only.
+4. **Safety.** Run the existing ViT filter on sampled frames (for example every 4th frame plus the last); block the clip if
+   any frame is flagged. Picture-to-video adds deepfake risk: option to allow animating only pictures made in OwnGen
+   (OwnGen writes its name into every PNG it saves). Owner decision.
+5. **RAM and disk.** 16 GB RAM machines are fine for a 2-second clip (8.6 GiB peak); 8 GB RAM machines should not get
+   video. Video adds ~8 GB of disk.
+6. **Licences** to add to THIRD_PARTY_NOTICES when video ships: Wan 2.2 and FastWan (Apache-2.0), UMT5-XXL encoder
+   (Apache-2.0), TAEHV (MIT).
+
+## 6. Plan
+
+1. **Done:** research and CPU proof (this document).
+2. **Video test kit** (like the Z-Image kit): downloads the pack above and makes 2-second and 5-second clips, text and
+   picture, at 640×352 and 832×480, mainly on the RTX 4060 laptop (8 GB, plus a 6 GB budget run with `--max-vram`), with
+   one short run on David's 3050 (4 GB). Records time, GPU memory, RAM and any crash; includes the Windows MP4 encoder
+   check. Runs only after the image tests are finished.
+3. **Decide** from the kit: sizes and clip lengths per card (6 GB and 8 GB+), whether 4 GB is offered, TAEHV or full VAE,
+   first-frame fix.
+4. **Build in the app:** a Video tab, off by default at first; an optional "Video pack" download in Settings (image-only
+   users never download it); an "Animate" button on pictures in History; clips in History with a poster frame; safety
+   filter on frames; MP4 export if step 3 confirms it; engine model switching or unloading between image and video.
+5. **Test and release** on the same cards, then update the website and supported-card list.
+
+## 7. History: 0.3 design (retired)
+
+OwnGen 0.3 ran AnimateDiff on Stable Diffusion 1.5 inside the Python engine, behind a Labs switch, saving MP4 through
+imageio-ffmpeg. It was removed with the Python engine in 0.4.0 (old video items still show in History). It was never
+verified on a real GPU, and the open issues from that design (H.264/FFmpeg licensing, motion-adapter licence) are the
+reason the new plan avoids shipping FFmpeg.
