@@ -1,4 +1,4 @@
-# Hardware & clean-machine test plan (0.4.0, new engine)
+# Hardware & clean-machine test plan (0.4.1, new engine)
 
 Automated tests cover everything that does not need an NVIDIA GPU or Windows (`npm test`, `tests/e2e.cjs`), and the app has been
 run end to end on Linux with the real stable-diffusion.cpp server (CPU build), the real Z-Image-Turbo Lite files and the real
@@ -62,6 +62,27 @@ Record results in the table at the end. Report failures with **Copy diagnostics*
 1. Windows Defender + one other antivirus: false positives on `OwnGen.exe`, `engine\*.exe/dll`, `onnxruntime.dll`?
 2. Non-ASCII user name / folder with spaces (e.g. `C:\Users\Zoë Okafor\OwnGen`) → setup and generation still work.
 3. Two copies at once → the second only focuses the first window.
+
+## Testing a different model pack by hand (0.4.1+)
+
+OwnGen picks the pack from your GPU memory. To try a bigger one on a smaller card (for example Standard on a 4 GB card):
+
+1. Close OwnGen. In the folder that holds `OwnGen.exe`, create a text file named `owngen-pack.txt`.
+2. Type one word in it: `Lite`, `Standard`, `Plus` or `Max` (the names the app shows). Save it.
+3. Open OwnGen. It shows a "Test mode" note and offers to download that pack's files. The old pack's files stay on disk.
+4. To go back to the automatic choice, delete `owngen-pack.txt` and restart OwnGen.
+
+Picture sizes always follow the real GPU memory, so a 4 GB card keeps the smaller sizes. A pack that does not fit will fail with the usual out-of-memory message, which is itself a useful result.
+
+## Reading the diagnostics (0.4.1+)
+
+**Settings -> Copy diagnostics** now has a "recent images" section, one line per picture:
+
+`768x768 12 steps · pack Lite · total 43.2s (prompt 7.1s, sampling 31.3s, decode 3.6s) · GPU memory in use 1810 MiB before, 3902 MiB after`
+
+- Sampling should scale with the number of steps. A run several times slower than the others, with decode slow too, points to video memory running short or the laptop being throttled.
+- "GPU memory in use ... before" is everything on the card (browser, game launcher, etc.) at the moment you pressed Generate, before OwnGen loaded anything for that picture.
+- A `?` means the number could not be read.
 
 ## Results template
 | Machine | GPU / VRAM / driver | RAM | Windows | Pack | Setup time | 1st image | Later image (size, quality) | Peak VRAM | Peak RAM (sd-server) | Notes |

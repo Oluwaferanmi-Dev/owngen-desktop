@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
-const { Engine, mapProgress } = require("../lib/engine.cjs");
+const { Engine, mapProgress, stageTimes } = require("../lib/engine.cjs");
 const png = require("../lib/png.cjs");
 
 const FAKE = path.join(__dirname, "fixtures", "fake-sd-server.cjs");
@@ -177,4 +177,17 @@ test("maps sd-server progress stages", () => {
   assert.deepEqual(mapProgress({ stage: "vae_decode" }), { event: "stage", stage: "finishing" });
   assert.equal(mapProgress({ stage: "something_new" }), null);
   assert.equal(mapProgress(null), null);
+});
+
+test("stageTimes reads per-stage seconds from the engine output, using the last of each", () => {
+  const out = [
+    "[I] encode_prompt completed in 7.39 s --- executor.cpp:249",
+    "[I] sample completed in 56.73 s --- executor.cpp:249",
+    "[I] vae_decode completed in 3.60 s --- executor.cpp:249",
+    "[I] encode_prompt completed in 1.11 ms --- executor.cpp:249",
+    "[I] sample completed in 31.32 s --- executor.cpp:249",
+  ].join("\n");
+  assert.deepEqual(stageTimes(out), { prompt: 0.0, sampling: 31.32, decode: 3.6 });
+  assert.deepEqual(stageTimes(""), { prompt: null, sampling: null, decode: null });
+  assert.deepEqual(stageTimes(undefined), { prompt: null, sampling: null, decode: null });
 });

@@ -50,3 +50,35 @@ test("the Visual C++ runtime check only applies on Windows", () => {
   else assert.deepEqual(missing, []);
   assert.deepEqual(hw.missingRuntime({ OWNGEN_TEST: "1", OWNGEN_TEST_MISSING_RUNTIME: "vcomp140.dll" }), ["vcomp140.dll"]);
 });
+
+test("pack override: app names and ids are accepted, anything else is ignored", () => {
+  const f = (v) => hw.packOverride(null, { OWNGEN_PACK: v });
+  assert.equal(f("Lite"), "low");
+  assert.equal(f(" standard \n"), "medium");   // the app calls the second pack "Standard"
+  assert.equal(f("plus"), "standard");
+  assert.equal(f("MAX"), "high");
+  assert.equal(f("high"), "high");
+  assert.equal(f("huge"), null);
+  assert.equal(f(""), null);
+  assert.equal(hw.packOverride(null, {}), null);
+});
+test("pack override is read from owngen-pack.txt next to the app", () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "owngen-pack-"));
+  try {
+    assert.equal(hw.packOverride(dir, {}), null);
+    fs.writeFileSync(path.join(dir, "owngen-pack.txt"), "Standard\r\n");
+    assert.equal(hw.packOverride(dir, {}), "medium");
+    assert.equal(hw.packOverride(dir, { OWNGEN_PACK: "max" }), "high");   // the variable wins
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test("a forced pack changes the pack and adds a warning, but sizes still follow the real GPU", () => {
+  const auto = hw.assess([gpu({})], 16 * GB);
+  const forced = hw.assess([gpu({})], 16 * GB, { pack: "medium" });
+  assert.equal(auto.limits.forced, false);
+  assert.equal(forced.limits.tier, "medium");
+  assert.equal(forced.limits.forced, true);
+  assert.deepEqual(forced.limits.sizes, auto.limits.sizes);   // still the small sizes on a 4 GB card
+  assert.ok(forced.warnings.some((w) => /chosen by hand/.test(w)));
+  assert.equal(hw.assess([gpu({})], 16 * GB, { pack: "bogus" }).limits.tier, "low");
+});

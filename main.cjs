@@ -7,11 +7,11 @@ const crypto = require("node:crypto");
 const log = require("./lib/log.cjs");
 const store = require("./lib/store.cjs");
 const params = require("./lib/params.cjs");
-const hardware = require("./lib/hardware.cjs");
+const hardwareLib = require("./lib/hardware.cjs");
 const { layout } = require("./lib/paths.cjs");
 const { create: createSetup } = require("./lib/setup.cjs");
 const { create: createHistory } = require("./lib/history.cjs");
-const { Engine } = require("./lib/engine.cjs");
+const { Engine, stageTimes } = require("./lib/engine.cjs");
 const safetyLib = require("./lib/safety.cjs");
 const png = require("./lib/png.cjs");
 
@@ -24,6 +24,8 @@ let setupAbort = null;
 let generating = false;
 let history, settingsFile, engine, setup, safety, dataDir;
 const FAKE = process.env.OWNGEN_FAKE_ENGINE === "1";
+// Same module, but every assessment honours the hidden pack switch (owngen-pack.txt / OWNGEN_PACK).
+const hardware = { ...hardwareLib, probe: () => hardwareLib.probe({ pack: hardwareLib.packOverride(paths.root) }) };
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 const outputDir = () => path.join(app.getPath("pictures"), "OwnGen");
@@ -49,6 +51,11 @@ async function makeThumb(src, dest) {
   await fsp.writeFile(dest, img.resize({ width: 288, quality: "good" }).toJPEG(82));
 }
 
+// One line per finished image, kept in the log: stage timings and GPU memory use.
+function recentImages() {
+  return log.tail(2000).split("\n").filter((l) => / INFO image: /.test(l)).slice(-12).map((l) => l.replace(" INFO image: ", " ")).join("\n");
+}
+
 function getSettings() { return store.read(settingsFile, {}); }
 
 async function diagnostics() {
@@ -57,13 +64,14 @@ async function diagnostics() {
   const lines = [
     `OwnGen ${app.getVersion()} · Electron ${process.versions.electron} · ${os.type()} ${os.release()} ${os.arch()}`,
     `RAM ${(os.totalmem() / 1024 ** 3).toFixed(1)} GB · free disk ${(((hardware.freeBytes(paths.root)) || 0) / 1024 ** 3).toFixed(1)} GB`,
-    `GPU ${hwNow.gpu ? `${hwNow.gpu.name}, ${hwNow.gpu.vramMb} MiB, driver ${hwNow.gpu.driver}, compute ${hwNow.gpu.capability ?? "?"}` : "none detected"} · status ${hwNow.status} · tier ${hwNow.limits.tier}`,
+    `GPU ${hwNow.gpu ? `${hwNow.gpu.name}, ${hwNow.gpu.vramMb} MiB, driver ${hwNow.gpu.driver}, compute ${hwNow.gpu.capability ?? "?"}` : "none detected"} · status ${hwNow.status} · tier ${hwNow.limits.tier}${hwNow.limits.forced ? " (chosen by hand: owngen-pack.txt / OWNGEN_PACK)" : ""}`,
     `Visual C++ runtime ${hardware.missingRuntime().length ? `missing: ${hardware.missingRuntime().join(", ")}` : "OK"}`,
     `Setup ${JSON.stringify(setup.state(hwNow.limits.tier))}${legacy.length ? ` · old-version folders: ${legacy.join(", ")}` : ""}`,
     `Engine ${JSON.stringify(engine.info)} · busy ${engine.busy}`,
     `Engine last error ${JSON.stringify(engine.lastError)}`,
     "--- engine output (last lines) ---", engine.tail.split(/\r?\n/).filter((l) => l.trim() && !/\|\s*\d+\/\d+/.test(l)).slice(-25).join("\n"),
-    "--- log ---", log.tail(80),
+    "--- recent images (newest last) ---", recentImages() || "none yet",
+    "--- log ---", log.tail(300).split("\n").filter((l) => !/ INFO engine: \[I\] (loading|get_sigmas)/.test(l)).slice(-60).join("\n"),
   ];
   return lines.join("\n");
 }
@@ -124,7 +132,12 @@ function registerIpc() {
     try {
       await ensureEngineConfigured();
       const tier = setup.tierInfo(hw.limits.tier);
+      const vramBefore = await hardware.vramUsed();   // memory held by all programs before this image
       const done = await engine.generate(request, { vaeTiling: !!tier?.vaeTiling, onEvent: (e) => send("gen:event", e) });
+      const vramAfter = await hardware.vramUsed();
+      const st = stageTimes(engine.jobOutput);
+      const f = (v) => (v === null || v === undefined ? "?" : `${v}s`);
+      log.info(`image: ${request.width}x${request.height} ${request.steps} steps · pack ${hw.limits.tierLabel} · total ${f(Math.round(done.seconds * 10) / 10)} (prompt ${f(st.prompt)}, sampling ${f(st.sampling)}, decode ${f(st.decode)}) · GPU memory in use ${vramBefore ?? "?"} MiB before, ${vramAfter ?? "?"} MiB after`);
       send("gen:event", { event: "stage", stage: "checking" });
       const verdict = await safety.check(done.png, { prompt: request.prompt });
       if (verdict.flagged) throw err("filtered", "The safety filter blocked this image. Try rewording your prompt.");

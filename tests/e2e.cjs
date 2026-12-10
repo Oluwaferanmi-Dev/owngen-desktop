@@ -280,6 +280,39 @@ const scenarios = {
     await app.close(); srv.close();
   },
 
+
+  async "a hand-picked pack: the switch changes the pack, setup offers its download, sizes stay small"() {
+    // Lite is installed on a 4 GB card, but owngen-pack.txt asks for Plus (different files, not installed).
+    const { app, page, root } = await launch({ ready: false });
+    await app.close();
+    const m = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
+    install(root, m, "low");
+    fs.writeFileSync(path.join(root, "owngen-pack.txt"), "Plus\n");
+    const second = await launch({ root, home: fs.mkdtempSync(path.join(os.tmpdir(), "og-home-")) });
+    await second.page.getByRole("button", { name: /(Start|Resume) setup/ }).waitFor({ timeout: 20000 });
+    await shot(second.page, "13-forced-pack-setup");
+    await second.app.close();
+    fs.rmSync(path.join(root, "owngen-pack.txt"));
+    const third = await launch({ root, home: fs.mkdtempSync(path.join(os.tmpdir(), "og-home-")) });
+    await third.page.getByRole("button", { name: "Generate" }).waitFor({ timeout: 20000 });   // back to Lite: ready again
+    await third.app.close();
+  },
+
+  async "diagnostics list each finished image with stage times and GPU memory"() {
+    const { app, page } = await launch({ env: { OWNGEN_TEST_VRAM_USED: "1234", OWNGEN_FAKE_STEP_DELAY: "0.01" } });
+    await page.getByText("Ready").waitFor({ timeout: 20000 });
+    await page.locator("#prompt").fill("A red fox in snow");
+    await page.getByRole("button", { name: "Generate" }).click();
+    await page.getByRole("img", { name: "A red fox in snow" }).waitFor({ timeout: 20000 });
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Copy diagnostics" }).click();
+    await page.getByText("Diagnostics copied").waitFor();
+    const diag = await app.evaluate(async ({ clipboard }) => clipboard.readText());
+    assert.match(diag, /--- recent images \(newest last\) ---\n.*768x768 8 steps · pack Lite · total [\d.]+s \(prompt \?, sampling 31\.32s, decode 3\.64s\) · GPU memory in use 1234 MiB before, 1234 MiB after/);
+    assert.doesNotMatch(diag, /A red fox/, "prompts never appear in diagnostics");
+    await app.close();
+  },
+
   async "first-run setup: a missing Visual C++ runtime is explained before downloading"() {
     const { app, page } = await launch({ ready: false, env: { OWNGEN_TEST_MISSING_RUNTIME: "msvcp140_atomic_wait.dll" } });
     await page.getByRole("button", { name: "Start setup" }).click();

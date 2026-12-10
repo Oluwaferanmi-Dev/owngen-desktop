@@ -70,7 +70,9 @@ async function run(job) {
     set({ stage: "sampling", completed: s, total: steps, unit: "steps" });
   }
   await sleep(delay);
+  console.log("[I] sample completed in 31.32 s --- executor.cpp:249");
   set({ stage: "vae_decode" }); await sleep(delay);
+  console.log("[I] vae_decode completed in 3.64 s --- executor.cpp:249");
   if (stop()) return;
   const seed = p.seed === undefined || p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed;
   job.result = { output_format: "png", images: [{ index: 0, b64_json: image(p.width || 512, p.height || 512, seed, p.prompt).toString("base64") }] };

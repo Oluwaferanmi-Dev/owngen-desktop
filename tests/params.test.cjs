@@ -63,3 +63,12 @@ test("validates the seed", () => {
   assert.equal(p.build({ ...base, seed: 42 }, std).engine.seed, 42);
   assert.equal(p.build({ ...base, seed: "" }, std).engine.seed, null);
 });
+
+test("forcing a pack never changes the sizes", () => {
+  const forced = p.limitsFor(4096, 16 * GB, "high");
+  assert.equal(forced.tier, "high");
+  assert.equal(forced.forced, true);
+  assert.deepEqual(forced.sizes, p.SMALL_SIZES);
+  assert.equal(p.limitsFor(4096, 16 * GB, "nonsense").tier, "low");
+  assert.equal(p.limitsFor(4096, 16 * GB).forced, false);
+});
