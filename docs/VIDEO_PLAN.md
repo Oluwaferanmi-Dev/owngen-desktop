@@ -1,5 +1,11 @@
 # Video generation — plan (Labs)
 
+> **Update (2026-12-10, OwnGen 0.4.0): retired with the old engine.** The Labs video feature below ran AnimateDiff on
+> Stable Diffusion 1.5 inside the Python engine. 0.4.0 replaces that engine with stable-diffusion.cpp and Z-Image-Turbo,
+> so the video add-on, its download and its UI were removed. Old video items still show in History. Video can return on the
+> new engine (stable-diffusion.cpp supports Wan 2.2 and LTX video models); that needs its own model choice, licence check and
+> hardware test. The notes below describe the 0.3 design and are kept for reference.
+
 **Status:** being built behind a **Labs switch, off by default**. Not verified on a real GPU. Not to be advertised or sold
 until the hardware check (step 8) passes and the open items below are cleared. Still-image V1 must not depend on it.
 

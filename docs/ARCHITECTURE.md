@@ -1,54 +1,65 @@
 # Architecture
 
 ```
-OwnGen.exe (Electron)            runtime/ (embedded Python 3.11 + pip; libs installed on first run)
- ├ main.cjs  IPC, window         model/   (SD 1.5 fp16 files + .owngen-model.json marker)
- ├ lib/                          resources/app/  the app (this repo)
- │  ├ hardware.cjs  nvidia-smi probe + support verdict
- │  ├ setup.cjs     checks → pip → model download → verify; repair
+OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server.exe, CUDA 12 DLLs) + .owngen-engine.json
+ ├ main.cjs  IPC, window     models/     Z-Image-Turbo GGUF, Qwen3-4B GGUF, FLUX VAE, NSFW classifier (.onnx)
+ ├ lib/                      downloads/  partial downloads (resumable); engine archives are deleted after unpacking
+ │  ├ hardware.cjs  nvidia-smi probe, support verdict, Visual C++ runtime check
+ │  ├ setup.cjs     checks → engine (download + unzip) → model pack → verify; repair
+ │  ├ engine.cjs    runs sd-server privately and talks to its job API; crash/cancel/error mapping
+ │  ├ safety.cjs    NSFW check with onnxruntime-node (CPU); fails closed
  │  ├ download.cjs  resumable Range download, SHA-256
- │  ├ worker.cjs    owns the Python process; JSON-lines protocol; crash/cancel handling
- │  ├ params.cjs    presets, size limits per VRAM tier, validation (source of truth)
+ │  ├ unzip.cjs     streaming ZIP reader (stored/deflate, CRC-checked, no path escapes, no ZIP64)
+ │  ├ png.cjs       CRC-32, PNG decode/encode, text chunks
+ │  ├ params.cjs    presets, sizes, tiers, validation (source of truth)
  │  ├ history.cjs   history.json + thumbnails          store.cjs / log.cjs / paths.cjs
  ├ preload.cjs  narrow typed API (contextIsolation, sandbox, strict CSP)
+ ├ engine-manifest.json  pinned engine archives, model files (URL, size, SHA-256) and tiers
  └ src/*.tsx → studio.js  React UI: Setup, Unsupported, Studio (Create), History
-engine.py   long-lived worker: loads the model once, streams progress, cancellable
-video/      optional add-on: AnimateDiff motion adapter + .owngen-video.json marker (installed from the Video tab)
 ```
 
 ## Decisions
-- **Keep the Python sidecar (diffusers/PyTorch).** It is the lowest-risk way to reach a working product and 4 GB support
-  (model CPU offload + attention/VAE slicing). Cost: a large first-run download (~3 GB libraries + 2.7 GB model) and a pip
-  dependency at install time. Revisit (e.g. ONNX/TensorRT) only after real-hardware numbers exist.
-- **Stable Diffusion 1.5 only for now**, pinned to revision `451f4fe…` (see `model-manifest.json`). The SD safety checker is
-  kept, as in the prototype; flagged images are reported as "blocked by the safety filter", never shown.
-- **VRAM tiers** (`limitsFor` in params.cjs, `limits_for` in engine.py — keep in sync; covered by tests):
-  below 6 GB → CPU offload, max 512×640; 6 GB and up → fully on GPU, max 768×768.
-- **GPU support gate** (hardware.cjs): ≥ ~4 GB VRAM, driver ≥ 452.39 (CUDA 11.8 wheels), compute capability ≥ 5.0.
-  This is a *gate*, not a promise that every such card works; confirmed cards come from real testing.
-- **Video is a Labs feature, off by default** (`settings.labs.video`; `gen:video` refuses when off). It is an optional add-on
-  (`video-manifest.json`, `setup.runVideo`: disk → `imageio-ffmpeg` pip install → motion model download, same resumable/SHA-256
-  downloader). The engine builds `AnimateDiffPipeline.from_pipe(sd_pipe, motion_adapter)` so the SD 1.5 weights are shared,
-  not loaded twice. `from_pipe` does not move offload hooks, so `_activate("image"|"video")` re-arms CPU offload on low-VRAM
-  cards or parks the inactive UNet on the CPU on bigger cards. With < 12 GB system RAM the video pipeline is dropped after
-  each clip. Clips: 16 frames at 8 fps, `decode_chunk_size=4`; the SD safety checker runs on the first, middle and last frame.
-  MP4: libx264, yuv420p, crf 18, faststart (via imageio-ffmpeg); "Smooth loop" appends the reversed frames (ping-pong).
-  Video size limits: `videoLimitsFor` (params.cjs) / `video_limits_for` (engine.py) — < 6 GB: max 512×384 area; else 512×512 area, 640 px side.
+- **Engine: stable-diffusion.cpp `sd-server`** (MIT), pinned to release `master-1218-1f84309`, Windows CUDA 12 build plus the
+  matching cudart archive from the same release. No Python, no PyTorch, no pip. The project moves fast and its API changes,
+  so OwnGen pins one release and checks it by SHA-256; upgrading means re-testing.
+- **Model: Z-Image-Turbo** (Apache 2.0), GGUF from `leejet/Z-Image-Turbo-GGUF`; text encoder Qwen3-4B-Instruct-2507 GGUF
+  (`unsloth/…`); VAE `ae.safetensors` (open copy in `Comfy-Org/Z-Image-Turbo`). All pinned to commits. 8 steps, `txt_cfg` 1.0.
+- **Every tier runs with `--offload-to-cpu --attn-type off,diffusion=flash`**: weights stay in system RAM and each part moves to the
+  GPU while it runs, so peak VRAM is about one part plus its working memory. This is why packs are capped by RAM too.
+  The Lite pack also turns on VAE tiling per request. Tiers: `tierFor` in params.cjs; files: `tiers` in engine-manifest.json.
+- **Sizes**: 4 GB cards get 768×768 / 640×896 / 1024×576 until real tests show the 1-megapixel sizes fit; 6 GB+ get
+  1024×1024 / 832×1216 / 1216×832 / 1344×768. All multiples of 16.
+- **Engine process**: started on first use (warm-up when the Create screen opens), stays running so the model stays loaded
+  (models load lazily on the first image). Listens on 127.0.0.1 on a random free port; a random key is passed in a file
+  (`--api-key-file`, not on the command line) and requests without it get 401. Its PID is recorded; if OwnGen crashed, the
+  next launch stops the leftover engine (after checking the process name) so it does not hold GPU memory.
+- **Content filter**: Z-Image has no built-in safety checker, so OwnGen checks every finished image (PIL-style bilinear resize
+  to 384×384 in pure JS, ViT classifier, softmax; label 1 = nsfw) before showing or saving it. If the checker cannot load or run,
+  the image is not shown. The threshold needs calibration on real outputs.
+- **Visual C++ runtime**: sd-server, its DLLs and onnxruntime need the VC++ 2015–2022 x64 runtime (checked with the PE import
+  tables). Setup checks System32 for the DLLs first and links to Microsoft's installer if any are missing; if the engine still
+  exits with STATUS_DLL_NOT_FOUND, the error says the same.
 - **Everything the UI needs goes through `window.owngen`**; handlers return `{ok,value}|{ok:false,code,message}`.
   The renderer cannot open arbitrary URLs or paths.
-- **Privacy:** engine runs with HF/transformers offline flags; the log never contains prompts.
+- **Privacy:** the log never contains prompts (sd-server runs without `-v`; its output is logged without progress bars).
 
-## Engine protocol (engine.py ⇄ worker.cjs)
-Newline-delimited JSON. Requests: `load`, `generate{params,output}`, `generate_video{params,output,poster}`, `cancel`, `shutdown`.
-Events: `ready`, `stage`, `progress`, `done`, `error{code,message}`.
-Error codes: `cuda_unavailable, out_of_memory, model_missing, model_invalid, libs_missing, too_large, bad_params, filtered, cancelled, worker_crashed, runtime_missing, video_missing, video_invalid, video_libs_missing`.
-`ready` carries `limits` and `video_limits`; a video `done` adds `poster, frames, fps, loop`.
-Windows: the engine never leaves a blocking read pending on its stdin pipe (it polls with PeekNamedPipe) and only starts
-reading after `ready`; a pending read on a synchronous pipe can block other operations on it and froze startup on a real
-RTX 3050 4 GB laptop (0.2.0). Startup and model loading run under a faulthandler watchdog that dumps all thread stacks to
-the log every 90 s while stuck; each startup step is logged with its duration (`[engine] …`).
-`OWNGEN_FAKE_ENGINE=1` swaps in a torch-free fake used by the automated tests.
+## sd-server API used (native, `/sdcpp/v1`)
+- `GET /capabilities` — readiness check after launch (answers in about 2 s; models load later).
+- `POST /img_gen` `{prompt, negative_prompt:"", width, height, seed, batch_count:1, sample_params:{sample_steps, guidance:{txt_cfg:1}},
+  vae_tiling_params:{enabled}, output_format:"png", embed_image_metadata:false}` → 202 `{id}`.
+- `GET /jobs/{id}` polled every 250 ms → `status` queued/generating/completed/failed/cancelled, `progress.stage`
+  (loading, preparing, sampling with completed/total, vae_decode), `result.images[0].b64_json`, `error`.
+- `POST /jobs/{id}/cancel`.
+Progress maps to the app's stages: starting → loading (per model part, with a bar) → preparing → generating (step x of y) →
+finishing → checking (content filter). A "loading" after sampling (the VAE loads late) is shown as finishing.
+
+## Error codes (engine.cjs, safety.cjs, setup.cjs)
+`out_of_memory, worker_crashed, generation_failed, model_invalid, engine_missing, engine_missing_dll, driver, startup_timeout,
+busy, bad_params, cancelled, filtered, safety_unavailable` and setup's `vc_redist_missing, disk_space, download_failed,
+engine_invalid, cancelled` plus the hardware statuses. Out-of-memory/driver/model problems are recognised from the engine's
+output during the current image only.
+`OWNGEN_FAKE_ENGINE=1` swaps in `tests/fixtures/fake-sd-server.cjs` (same API) and a fake filter, for the automated tests.
 
 ## Not built yet
-Licensing/activation (Gumroad key check, one-PC enforcement, offline grace), signed installer + uninstaller,
-auto-update, app-icon embedding in the .exe (needs rcedit/installer step), code signing.
+Licensing/activation, signed installer + uninstaller, auto-update, app icon in the .exe, code signing, video on the new engine,
+a user choice of a smaller pack (to save data), cleanup of 0.3's `runtime/`, `model/`, `video/` folders (diagnostics lists them).

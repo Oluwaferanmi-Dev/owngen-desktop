@@ -2,58 +2,64 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const p = require("../lib/params.cjs");
 
-const low = p.limitsFor(4096), std = p.limitsFor(8192);
+const GB = 1024 ** 3;
+const low = p.limitsFor(4096, 16 * GB), mid = p.limitsFor(6144, 16 * GB), std = p.limitsFor(8192, 16 * GB), high = p.limitsFor(12288, 32 * GB);
 const base = { ...p.DEFAULTS, prompt: "a red fox" };
 
 test("builds an engine request with defaults", () => {
-  const { engine, record } = p.build(base, low);
-  assert.equal(engine.prompt, "a red fox");
-  assert.equal(engine.width, 512);
-  assert.equal(engine.seed, null);
-  assert.equal(record.prompt, "a red fox");
+  const { engine, record } = p.build(base, std);
+  assert.deepEqual(engine, { prompt: "a red fox", width: 1024, height: 1024, steps: 8, seed: null });
+  assert.deepEqual(record, { prompt: "a red fox", quality: "balanced", size: "square", style: "none", steps: 8 });
 });
 test("style adds wording to the engine prompt but not to the record", () => {
-  const { engine, record } = p.build({ ...base, style: "photo" }, low);
-  assert.match(engine.prompt, /^a red fox, photograph/);
-  assert.match(engine.negative, /illustration/);
+  const { engine, record } = p.build({ ...base, style: "photo" }, std);
+  assert.match(engine.prompt, /^a red fox, realistic photograph/);
   assert.equal(record.prompt, "a red fox");
 });
+test("there is no negative prompt or guidance in the request (the model does not use them)", () => {
+  const { engine } = p.build({ ...base, negative: "ugly", guidance: 7 }, std);
+  assert.equal("negative" in engine, false);
+  assert.equal("guidance" in engine, false);
+});
 test("rejects empty and oversized prompts", () => {
-  assert.throws(() => p.build({ ...base, prompt: "   " }, low), p.ParamError);
-  assert.throws(() => p.build({ ...base, prompt: "x".repeat(1501) }, low), p.ParamError);
+  assert.throws(() => p.build({ ...base, prompt: "   " }, std), p.ParamError);
+  assert.throws(() => p.build({ ...base, prompt: "x".repeat(1501) }, std), p.ParamError);
 });
-test("size limits follow VRAM tier", () => {
-  assert.throws(() => p.build({ ...base, size: "large" }, low), /too large/);
-  assert.equal(p.build({ ...base, size: "large" }, std).engine.width, 768);
-  assert.equal(p.build({ ...base, size: "portrait" }, low).engine.height, 640);
-  assert.throws(() => p.build({ ...base, size: "wide" }, low), /too large/);
+test("4 GB cards get the smaller sizes; bigger cards get the full sizes", () => {
+  assert.deepEqual(low.sizes, ["square-s", "portrait-s", "wide-s"]);
+  assert.equal(low.defaultSize, "square-s");
+  assert.throws(() => p.build({ ...base, size: "square" }, low), /too large/);
+  assert.equal(p.build({ ...base, size: "square-s" }, low).engine.width, 768);
+  for (const l of [mid, std, high]) { assert.deepEqual(l.sizes, ["square", "portrait", "landscape", "wide"]); assert.throws(() => p.build({ ...base, size: "square-s" }, l), /too large/); }
+  assert.equal(p.build({ ...base, size: "wide" }, std).engine.width, 1344);
 });
-test("validates steps, guidance and seed", () => {
-  assert.throws(() => p.build({ ...base, steps: 0 }, low));
-  assert.throws(() => p.build({ ...base, steps: 61 }, low));
-  assert.throws(() => p.build({ ...base, steps: 2.5 }, low));
-  assert.throws(() => p.build({ ...base, guidance: 25 }, low));
-  assert.throws(() => p.build({ ...base, seed: -1 }, low));
-  assert.throws(() => p.build({ ...base, seed: 1.5 }, low));
-  assert.equal(p.build({ ...base, seed: 42 }, low).engine.seed, 42);
-  assert.equal(p.build({ ...base, seed: "" }, low).engine.seed, null);
+test("every size is a multiple of 16 and at most about one megapixel", () => {
+  for (const s of Object.values(p.SIZES)) {
+    assert.equal(s.width % 16, 0); assert.equal(s.height % 16, 0);
+    assert.ok(s.width * s.height <= 1024 * 1024);
+  }
 });
-test("every preset size fits the largest tier and the smallest tier has at least square", () => {
-  for (const s of Object.values(p.SIZES)) assert.ok(p.sizeAllowed(s, std));
-  assert.ok(p.sizeAllowed(p.SIZES.square, low));
+test("tiers follow GPU memory and are capped by system RAM", () => {
+  assert.equal(p.tierFor(4096, 16 * GB), "low");
+  assert.equal(p.tierFor(6144, 16 * GB), "medium");
+  assert.equal(p.tierFor(8192, 16 * GB), "standard");
+  assert.equal(p.tierFor(12288, 16 * GB), "high");
+  assert.equal(p.tierFor(24576, 15.8 * GB), "high");
+  assert.equal(p.tierFor(12288, 12 * GB), "standard", "12 GB GPU with 12 GB RAM");
+  assert.equal(p.tierFor(8192, 8 * GB), "low", "8 GB RAM holds only the small pack");
+  assert.equal(p.tierFor(6144, 10 * GB), "medium");
 });
-
-test("video: tiers limit sizes; steps come from the video preset", () => {
-  const vlow = p.videoLimitsFor(4096), vstd = p.videoLimitsFor(8192);
-  const v = { ...p.DEFAULTS, prompt: "waves", style: "cinematic", videoQuality: "quick", videoSize: "landscape", loop: true };
-  const { engine, record } = p.buildVideo(v, vlow);
-  assert.equal(engine.steps, 12); assert.equal(engine.width, 512); assert.equal(engine.loop, true);
-  assert.match(engine.prompt, /^waves, cinematic/);
-  assert.equal(record.kind, "video"); assert.equal(record.prompt, "waves");
-  assert.throws(() => p.buildVideo({ ...v, videoSize: "square" }, vlow), /too large/);
-  assert.equal(p.buildVideo({ ...v, videoSize: "wide" }, vstd).engine.width, 640);
-  assert.throws(() => p.buildVideo({ ...v, videoQuality: "x" }, vstd));
-  assert.throws(() => p.buildVideo({ ...v, prompt: "" }, vstd));
-  for (const s of Object.values(p.VIDEO_SIZES)) assert.ok(p.sizeAllowed(s, vstd));
-  assert.ok(p.sizeAllowed(p.VIDEO_SIZES.small, vlow));
+test("quality presets and step limits", () => {
+  assert.deepEqual(Object.values(p.QUALITY).map((q) => q.steps), [5, 8, 12]);
+  assert.throws(() => p.build({ ...base, steps: 0 }, std));
+  assert.throws(() => p.build({ ...base, steps: 31 }, std));
+  assert.throws(() => p.build({ ...base, steps: 2.5 }, std));
+  assert.equal(p.build({ ...base, steps: 20, quality: "custom" }, std).record.quality, "custom");
+});
+test("validates the seed", () => {
+  assert.throws(() => p.build({ ...base, seed: -1 }, std));
+  assert.throws(() => p.build({ ...base, seed: 1.5 }, std));
+  assert.throws(() => p.build({ ...base, seed: 4294967296 }, std));
+  assert.equal(p.build({ ...base, seed: 42 }, std).engine.seed, 42);
+  assert.equal(p.build({ ...base, seed: "" }, std).engine.seed, null);
 });

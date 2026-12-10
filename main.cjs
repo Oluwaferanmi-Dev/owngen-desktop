@@ -11,7 +11,9 @@ const hardware = require("./lib/hardware.cjs");
 const { layout } = require("./lib/paths.cjs");
 const { create: createSetup } = require("./lib/setup.cjs");
 const { create: createHistory } = require("./lib/history.cjs");
-const { EngineWorker } = require("./lib/worker.cjs");
+const { Engine } = require("./lib/engine.cjs");
+const safetyLib = require("./lib/safety.cjs");
+const png = require("./lib/png.cjs");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -20,7 +22,8 @@ let win = null;
 let hw = null;            // last hardware assessment
 let setupAbort = null;
 let generating = false;
-let history, settingsFile, worker, setup, dataDir;
+let history, settingsFile, engine, setup, safety, dataDir;
+const FAKE = process.env.OWNGEN_FAKE_ENGINE === "1";
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 const outputDir = () => path.join(app.getPath("pictures"), "OwnGen");
@@ -50,113 +53,94 @@ function getSettings() { return store.read(settingsFile, {}); }
 
 async function diagnostics() {
   const hwNow = hw || (await hardware.probe());
+  const legacy = paths.legacy.filter((d) => fs.existsSync(d)).map((d) => path.basename(d));
   const lines = [
     `OwnGen ${app.getVersion()} · Electron ${process.versions.electron} · ${os.type()} ${os.release()} ${os.arch()}`,
     `RAM ${(os.totalmem() / 1024 ** 3).toFixed(1)} GB · free disk ${(((hardware.freeBytes(paths.root)) || 0) / 1024 ** 3).toFixed(1)} GB`,
-    `GPU ${hwNow.gpu ? `${hwNow.gpu.name}, ${hwNow.gpu.vramMb} MiB, driver ${hwNow.gpu.driver}` : "none detected"} · status ${hwNow.status}`,
-    `Setup ${JSON.stringify(setup.state())} · video ${JSON.stringify({ ...setup.videoState(), labs: !!getSettings().labs?.video })}`,
-    `Engine ${JSON.stringify(worker.info ? { cuda: worker.info.cuda, gpu: worker.info.gpu, vram_mb: worker.info.vram_mb } : null)}`,
-    `Engine last error ${JSON.stringify(worker.lastError)}`,
+    `GPU ${hwNow.gpu ? `${hwNow.gpu.name}, ${hwNow.gpu.vramMb} MiB, driver ${hwNow.gpu.driver}, compute ${hwNow.gpu.capability ?? "?"}` : "none detected"} · status ${hwNow.status} · tier ${hwNow.limits.tier}`,
+    `Visual C++ runtime ${hardware.missingRuntime().length ? `missing: ${hardware.missingRuntime().join(", ")}` : "OK"}`,
+    `Setup ${JSON.stringify(setup.state(hwNow.limits.tier))}${legacy.length ? ` · old-version folders: ${legacy.join(", ")}` : ""}`,
+    `Engine ${JSON.stringify(engine.info)} · busy ${engine.busy}`,
+    `Engine last error ${JSON.stringify(engine.lastError)}`,
+    "--- engine output (last lines) ---", engine.tail.split(/\r?\n/).filter((l) => l.trim() && !/\|\s*\d+\/\d+/.test(l)).slice(-25).join("\n"),
     "--- log ---", log.tail(80),
   ];
   return lines.join("\n");
+}
+
+const err = (code, message) => Object.assign(new Error(message), { code });
+
+async function ensureEngineConfigured() {
+  hw = hw || (await hardware.probe());
+  await engine.configure(setup.engineArgs(hw.limits.tier));
 }
 
 function registerIpc() {
   handle("state:get", async () => {
     hw = hw || (await hardware.probe());
     return {
-      version: app.getVersion(), hardware: hw, setup: setup.state(),
-      presets: { quality: params.QUALITY, sizes: params.SIZES, styles: params.STYLES, defaults: params.DEFAULTS,
-        videoQuality: params.VIDEO_QUALITY, videoSizes: params.VIDEO_SIZES, video: params.VIDEO },
-      settings: getSettings(), outputDir: outputDir(), root: paths.root, video: setup.videoState(),
+      version: app.getVersion(), hardware: hw, setup: setup.state(hw.limits.tier),
+      presets: { quality: params.QUALITY, sizes: params.SIZES, styles: params.STYLES, defaults: params.DEFAULTS, steps: { min: params.STEPS_MIN, max: params.STEPS_MAX } },
+      settings: getSettings(), outputDir: outputDir(), root: paths.root,
     };
   });
   handle("hardware:refresh", async () => { hw = await hardware.probe(); return hw; });
 
   handle("setup:start", async (opts) => {
     if (setup.isRunning()) return;
-    if (generating) throw Object.assign(new Error("Wait for the current image to finish."), { code: "busy" });
-    await worker.stop();
+    if (generating) throw err("busy", "Wait for the current image to finish.");
+    await engine.stop();   // engine and model files may be replaced
     setupAbort = new AbortController();
-    // Run in the background; progress arrives as events.
-    setup.run({ emit: (e) => send("setup:event", e), signal: setupAbort.signal, repair: !!(opts && opts.repair) }).catch(() => {});
+    // Runs in the background; progress arrives as events.
+    setup.run({ emit: (e) => send("setup:event", e), signal: setupAbort.signal, repair: !!(opts && opts.repair) })
+      .then(() => { hw = null; }, () => {});
   });
   handle("setup:cancel", async () => { setupAbort?.abort(); });
 
-  // Video add-on (Labs)
-  handle("video:install", async (opts) => {
-    if (setup.isRunning()) return;
-    if (generating) throw Object.assign(new Error("Wait for the current generation to finish."), { code: "busy" });
-    await worker.stop();
-    setupAbort = new AbortController();
-    setup.runVideo({ emit: (e) => send("video:event", e), signal: setupAbort.signal, repair: !!(opts && opts.repair) }).catch(() => {});
-  });
-  handle("video:state", async () => setup.videoState());
-
-  handle("gen:video", async (input) => {
-    if (!getSettings().labs?.video) throw Object.assign(new Error("Turn on video in Labs first."), { code: "disabled" });
-    if (generating) throw Object.assign(new Error("Something is already being generated."), { code: "busy" });
-    if (setup.isRunning()) throw Object.assign(new Error("Setup is still running."), { code: "busy" });
-    if (!setup.state().ready) throw Object.assign(new Error("Finish setup first."), { code: "not_ready" });
-    if (!setup.videoState().installed) throw Object.assign(new Error("Install the video add-on first."), { code: "video_missing" });
-    hw = hw || (await hardware.probe());
-    if (!hw.ok) throw Object.assign(new Error(hw.detail), { code: hw.status });
-    const { engine, record } = params.buildVideo(input, hw.videoLimits);
-    generating = true;
-    try {
-      await fsp.mkdir(outputDir(), { recursive: true });
-      const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
-      const id = crypto.randomBytes(2).toString("hex");
-      const file = path.join(outputDir(), `OwnGen-${stamp}-${id}.mp4`);
-      const poster = path.join(dataDir, "posters", `${stamp}-${id}.png`);
-      const done = await worker.generateVideo(engine, file, poster, (e) => send("gen:event", e));
-      const item = await history.add({ ...record, file: done.path, poster: done.poster, seed: done.seed, seconds: done.seconds,
-        width: engine.width, height: engine.height, frames: done.frames, fps: done.fps });
-      return { item: { ...item, missing: false }, src: await dataUrl(done.path, "video/mp4"), poster: await dataUrl(done.poster, "image/png") };
-    } catch (err) {
-      if (err.code === "filtered") err.message = "The safety filter blocked this video. Try rewording your prompt.";
-      throw err;
-    } finally {
-      generating = false;
-    }
-  });
-
   handle("engine:warmup", async () => {
-    if (!setup.state().ready || generating) return;
+    hw = hw || (await hardware.probe());
+    if (!setup.state(hw.limits.tier).ready || generating || setup.isRunning()) return;
     send("engine:status", { status: "loading" });
     try {
-      await worker.load();
+      await ensureEngineConfigured();
+      await engine.load();
       send("engine:status", { status: "ready" });
-    } catch (err) {
-      send("engine:status", { status: "error", code: err.code, message: err.message });
-      throw err;
+      void safety.warm();
+    } catch (e) {
+      send("engine:status", { status: "error", code: e.code, message: e.message });
+      throw e;
     }
   });
 
   handle("gen:start", async (input) => {
-    if (generating) throw Object.assign(new Error("An image is already being generated."), { code: "busy" });
-    if (setup.isRunning()) throw Object.assign(new Error("Setup is still running."), { code: "busy" });
-    if (!setup.state().ready) throw Object.assign(new Error("Finish setup before generating images."), { code: "not_ready" });
+    if (generating) throw err("busy", "An image is already being generated.");
+    if (setup.isRunning()) throw err("busy", "Setup is still running.");
     hw = hw || (await hardware.probe());
-    if (!hw.ok) throw Object.assign(new Error(hw.detail), { code: hw.status });
-    const { engine, record } = params.build(input, hw.limits);
+    if (!hw.ok) throw err(hw.status, hw.detail);
+    if (!setup.state(hw.limits.tier).ready) throw err("not_ready", "Finish setup before generating images.");
+    const { engine: request, record } = params.build(input, hw.limits);
+    if (request.seed === null) request.seed = crypto.randomInt(0, 2 ** 32);
     generating = true;
     try {
+      await ensureEngineConfigured();
+      const tier = setup.tierInfo(hw.limits.tier);
+      const done = await engine.generate(request, { vaeTiling: !!tier?.vaeTiling, onEvent: (e) => send("gen:event", e) });
+      send("gen:event", { event: "stage", stage: "checking" });
+      const verdict = await safety.check(done.png, { prompt: request.prompt });
+      if (verdict.flagged) throw err("filtered", "The safety filter blocked this image. Try rewording your prompt.");
+      const image = png.addText(done.png, { Software: `OwnGen ${app.getVersion()}`, prompt: request.prompt, seed: request.seed, steps: request.steps, model: "Z-Image-Turbo" });
       await fsp.mkdir(outputDir(), { recursive: true });
       const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
       const file = path.join(outputDir(), `OwnGen-${stamp}-${crypto.randomBytes(2).toString("hex")}.png`);
-      const done = await worker.generate(engine, file, (e) => send("gen:event", e));
-      const item = await history.add({ ...record, file: done.path, seed: done.seed, seconds: done.seconds, width: engine.width, height: engine.height });
-      return { item: { ...item, missing: false }, src: await dataUrl(done.path, "image/png") };
-    } catch (err) {
-      if (err.code === "filtered") err.message = "The safety filter blocked this image. Try rewording your prompt.";
-      throw err;
+      await fsp.writeFile(file + ".part", image);
+      await fsp.rename(file + ".part", file);
+      const item = await history.add({ ...record, file, seed: request.seed, seconds: done.seconds, width: request.width, height: request.height, model: "z-image-turbo" });
+      return { item: { ...item, missing: false }, src: `data:image/png;base64,${image.toString("base64")}` };
     } finally {
       generating = false;
     }
   });
-  handle("gen:cancel", async () => { worker.cancel(); });
+  handle("gen:cancel", async () => { engine.cancel(); });
 
   handle("history:list", async () => {
     const items = history.list();
@@ -203,7 +187,9 @@ function registerIpc() {
     store.write(settingsFile, { ...getSettings(), ...patch });
   });
   // Only fixed, known links can be opened; the renderer never supplies a URL.
-  const LINKS = { modelLicense: "https://huggingface.co/spaces/CompVis/stable-diffusion-license" };
+  const LINKS = { modelLicense: "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+    // Microsoft's permanent link to the latest Visual C++ Redistributable for x64.
+    vcRedist: "https://aka.ms/vs/17/release/vc_redist.x64.exe" };
   handle("link:open", async (key) => { if (LINKS[key]) await shell.openExternal(LINKS[key]); });
   handle("diagnostics:copy", async () => { const text = await diagnostics(); clipboard.writeText(text); return text.length; });
 }
@@ -230,12 +216,16 @@ app.whenReady().then(() => {
   log.info(`OwnGen ${app.getVersion()} starting (root ${paths.root})`);
   settingsFile = path.join(data, "settings.json");
   history = createHistory({ file: path.join(data, "history.json"), thumbDir: path.join(data, "thumbs"), makeThumb });
-  worker = new EngineWorker({ python: paths.python, engine: paths.engine, cwd: paths.root, env: { OWNGEN_MODEL_DIR: paths.model, OWNGEN_VIDEO_DIR: paths.video, OWNGEN_RAM_MB: String(Math.round(os.totalmem() / 1024 ** 2)) }, log });
   setup = createSetup({ paths, hardware, log });
+  const keyDir = path.join(data, "run");
+  engine = FAKE
+    ? new Engine({ exe: process.execPath, prefixArgs: [path.join(__dirname, "tests", "fixtures", "fake-sd-server.cjs")], cwd: paths.root, env: { ELECTRON_RUN_AS_NODE: "1" }, log, keyDir })
+    : new Engine({ exe: paths.server, cwd: path.dirname(paths.server), log, keyDir });
+  safety = FAKE ? safetyLib.createFake() : safetyLib.create({ modelPath: setup.safetyModel(), threshold: setup.safetyThreshold(), log });
   registerIpc();
   createWindow();
 });
 
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => { setupAbort?.abort(); worker?.stop(); });
+app.on("before-quit", () => { setupAbort?.abort(); engine?.stop(); });

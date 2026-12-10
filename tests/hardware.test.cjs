@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const hw = require("../lib/hardware.cjs");
 
 const GB = 1024 ** 3;
-const gpu = (o) => ({ name: "NVIDIA GeForce GTX 1650", vramMb: 4096, driver: "552.22", capability: 7.5, ...o });
+const gpu = (o) => ({ name: "NVIDIA GeForce GTX 1650", vramMb: 4096, driver: "610.91", capability: 7.5, ...o });
 
 test("parses nvidia-smi csv, with and without compute capability", () => {
-  assert.deepEqual(hw.parse("NVIDIA GeForce GTX 1650, 4096, 552.22, 7.5\n"), [gpu({})]);
+  assert.deepEqual(hw.parse("NVIDIA GeForce GTX 1650, 4096, 610.91, 7.5\n"), [gpu({})]);
   assert.equal(hw.parse("NVIDIA GeForce GTX 1080, 8192, 551.23\r\n")[0].capability, null);
   assert.deepEqual(hw.parse("\n garbage \n"), []);
 });
@@ -19,15 +19,34 @@ test("4 GB card is accepted, in low-memory mode", () => {
 });
 test("a 4 GB card reporting 4032 MiB is still accepted", () => assert.ok(hw.assess([gpu({ vramMb: 4032 })], 16 * GB).ok));
 test("2 GB card is rejected", () => assert.equal(hw.assess([gpu({ vramMb: 2048 })], 16 * GB).status, "low_vram"));
-test("old driver is rejected", () => assert.equal(hw.assess([gpu({ driver: "441.20" })], 16 * GB).status, "old_driver"));
+test("drivers older than CUDA 12 are rejected; older 12.x drivers only warn", () => {
+  assert.equal(hw.assess([gpu({ driver: "472.12" })], 16 * GB).status, "old_driver");
+  const r = hw.assess([gpu({ driver: "531.79" })], 16 * GB);
+  assert.equal(r.ok, true);
+  assert.ok(r.warnings.some((w) => /older than recommended/.test(w)));
+  assert.equal(hw.assess([gpu({ driver: "610.91" })], 16 * GB).warnings.some((w) => /driver/.test(w)), false);
+});
 test("pre-Maxwell GPU is rejected", () => assert.equal(hw.assess([gpu({ capability: 3.5 })], 16 * GB).status, "unsupported_gpu"));
 test("picks the GPU with the most VRAM", () => {
   const r = hw.assess([gpu({ name: "small", vramMb: 2048 }), gpu({ name: "big", vramMb: 8192 })], 16 * GB);
   assert.equal(r.gpu.name, "big");
   assert.equal(r.limits.tier, "standard");
 });
+test("tier and sizes come with the assessment", () => {
+  const r = hw.assess([gpu({ vramMb: 6144 })], 16 * GB);
+  assert.equal(r.limits.tier, "medium");
+  assert.equal(r.limits.tierLabel, "Standard");
+  assert.equal(r.limits.defaultSize, "square");
+  assert.equal(r.ramBytes, 16 * GB);
+});
 test("low RAM warns but does not block", () => {
   const r = hw.assess([gpu({})], 4 * GB);
   assert.ok(r.ok);
   assert.ok(r.warnings.some((w) => /8 GB of RAM/.test(w)));
+});
+test("the Visual C++ runtime check only applies on Windows", () => {
+  const missing = hw.missingRuntime({ SystemRoot: "/nonexistent" });
+  if (process.platform === "win32") assert.deepEqual(missing, hw.VC_RUNTIME_DLLS);
+  else assert.deepEqual(missing, []);
+  assert.deepEqual(hw.missingRuntime({ OWNGEN_TEST: "1", OWNGEN_TEST_MISSING_RUNTIME: "vcomp140.dll" }), ["vcomp140.dll"]);
 });

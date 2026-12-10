@@ -2,7 +2,7 @@
  "name": "owngen-desktop",
  "productName": "OwnGen",
  "private": true,
- "version": "0.3.0",
+ "version": "0.4.0",
  "main": "main.cjs",
  "scripts": {
   "typecheck": "tsc --noEmit",
@@ -10,13 +10,14 @@
   "test": "node --test --test-timeout=60000 \"tests/*.test.cjs\""
  },
  "dependencies": {
+  "onnxruntime-node": "1.31.1",
   "react": "19.2.0",
   "react-dom": "19.2.0"
  },
  "devDependencies": {
   "@types/react": "19.2.2",
   "@types/react-dom": "19.2.2",
-  "typescript": "5.9.3",
-  "esbuild": "0.25.12"
+  "esbuild": "0.25.12",
+  "typescript": "5.9.3"
  }
 }

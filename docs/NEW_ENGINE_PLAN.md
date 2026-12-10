@@ -1,6 +1,8 @@
 # New image model + engine — decision notes (2026-12-10)
 
-**Status:** proposal. The Windows test kit (`tools/zimage-test-kit/`) is built to confirm it on real hardware. Nothing in the app has changed yet.
+**Status:** adopted in OwnGen 0.4.0 (see ARCHITECTURE.md). The Windows test kit (`tools/zimage-test-kit/`) results are still
+needed to confirm speed and memory on real cards and to tune the pack thresholds. Content filter chosen: AdamCodd/vit-base-nsfw-detector
+(quantized ONNX, onnxruntime-node on the CPU).
 
 ## Why
 Real 0.2.0 test on an RTX 3050 4 GB laptop: the app ran, but Stable Diffusion 1.5 pictures looked amateur (warped eyes and faces,

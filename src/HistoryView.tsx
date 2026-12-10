@@ -80,7 +80,8 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
             <dt>Type</dt><dd>{item.kind === "video" ? `Video · ${item.frames} frames${item.loop ? " · loop" : ""}` : "Image"}</dd>
             <dt>Size</dt><dd>{item.width}×{item.height}</dd>
             <dt>Style</dt><dd>{state.presets.styles[item.style]?.label ?? item.style}</dd>
-            <dt>Steps</dt><dd>{item.steps} · strength {item.guidance}</dd>
+            <dt>Model</dt><dd>{item.model ? "Z-Image-Turbo" : "Stable Diffusion 1.5 (older version)"}</dd>
+            <dt>Steps</dt><dd>{item.steps}</dd>
             <dt>Seed</dt><dd>{item.seed}</dd>
             <dt>Time</dt><dd>{item.seconds.toFixed(1)}s</dd>
           </dl>

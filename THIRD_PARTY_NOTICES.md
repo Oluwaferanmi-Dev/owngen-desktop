@@ -4,12 +4,15 @@
 |---|---|---|
 | Electron 39 | MIT (+ Chromium licences, see LICENSES.chromium.html in the package) | |
 | React / React DOM | MIT | |
-| Python 3.11 (embedded) | PSF License | |
-| PyTorch, torchvision | BSD-3-Clause | downloaded at setup |
-| diffusers, transformers, accelerate, huggingface_hub | Apache-2.0 | downloaded at setup |
-| safetensors, numpy, Pillow | Apache-2.0 / BSD / HPND | downloaded at setup |
-| Stable Diffusion v1.5 weights (incl. safety checker) | CreativeML OpenRAIL-M | Use-based restrictions apply and must be passed on to users; the setup screen links the licence. Confirm redistribution/commercial terms before selling. |
-| imageio-ffmpeg 0.8.2 (video add-on) | BSD-2-Clause | downloaded with the video add-on. **Bundles an ffmpeg binary built with libx264 (GPL) — and H.264 is patent-encumbered.** Confirm GPL obligations (offer of source) and H.264 licensing before selling video, or switch to a LGPL build / royalty-free codec. |
-| AnimateDiff motion adapter v1-5-3 (`guoyww/animatediff-motion-adapter-v1-5-3`, pinned revision) | **To be confirmed** | downloaded with the video add-on. The model card does not state a licence clearly; the AnimateDiff code is Apache-2.0. Confirm the weights' terms (and that SD 1.5's OpenRAIL-M terms cover generated video) before commercial use. |
+| onnxruntime-node / onnxruntime-common 1.31.1 (Microsoft) | MIT | bundled (Windows x64 files, incl. DirectML.dll and dxcompiler.dll from the npm package); runs the content filter |
+| stable-diffusion.cpp, release master-1218-1f84309 (leejet) | MIT | downloaded at setup from its GitHub release; the archive includes ggml (MIT) and licence texts for libwebp/libwebm (BSD-3-Clause), BoringSSL (OpenSSL/ISC), CUTLASS (BSD-3-Clause), kept in the `engine` folder |
+| NVIDIA CUDA runtime and cuBLAS DLLs (cudart64_12, cublas64_12, cublasLt64_12) | NVIDIA CUDA EULA (redistributable files) | downloaded at setup from the same stable-diffusion.cpp release; confirm the EULA's redistribution terms (attribution, no modification) before selling |
+| Z-Image-Turbo (Tongyi-MAI, Alibaba), GGUF by leejet/Z-Image-Turbo-GGUF | Apache-2.0 | downloaded at setup |
+| Qwen3-4B-Instruct-2507 (Qwen, Alibaba), GGUF by unsloth | Apache-2.0 | downloaded at setup (text encoder) |
+| FLUX VAE `ae.safetensors` (copy in Comfy-Org/Z-Image-Turbo) | Apache-2.0 | downloaded at setup; the same VAE is published with FLUX.1-schnell under Apache-2.0 |
+| vit-base-nsfw-detector (AdamCodd), quantized ONNX | Apache-2.0 | downloaded at setup (content filter); fine-tuned from google/vit-base-patch16-384 (Apache-2.0). Training-data licence not stated: confirm before launch |
+| Microsoft Visual C++ Redistributable | Microsoft licence | **not bundled**; users install it from Microsoft if missing |
 | Poppins, Inter, JetBrains Mono | SIL OFL 1.1 | licences in `assets/fonts/` |
 | OwnGen logo/marks | OwnGen brand kit | |
+
+Generated images: Z-Image-Turbo's Apache-2.0 licence places no restriction on outputs; the user is responsible for how they use them.
