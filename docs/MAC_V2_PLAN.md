@@ -3,6 +3,12 @@
 **Status:** planning only. Nothing here is built or tested. V1 is Windows 10/11 + NVIDIA GPU only.
 Decision recorded: **Mac is a V2 item.** Do not mention Mac support publicly until a spike (Phase 1) proves it.
 
+> **Update (2026-12-10):** the proposed move to stable-diffusion.cpp ([docs/NEW_ENGINE_PLAN.md](NEW_ENGINE_PLAN.md)) changes this plan.
+> That project publishes an Apple Silicon (Metal) build, so Mac no longer needs a separate PyTorch/MPS port; it becomes a
+> packaging and testing job on the same engine. A Mac test build can be tried **without** an Apple Developer account (users
+> right-click → Open); the paid account (~US$99/yr) is only needed for notarization before a public Mac launch.
+> Still unverified on a real Mac.
+
 ## Goal
 Run OwnGen on **Apple Silicon Macs (M1 or newer)**, generating images locally, with the same product experience
 (first-run setup, Create, History, repair). Intel Macs are out of scope (too slow to be useful).
