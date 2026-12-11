@@ -113,6 +113,20 @@
       "size": 22848048,
       "sha256": "b84609b2a133d48434bd9636bfcb44bf05168dc436e2d3cecf26256faa1f5325",
       "license": "MIT"
+    },
+    "esrgan": {
+      "path": "upscale/RealESRGAN_x4plus.pth",
+      "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
+      "size": 67040989,
+      "sha256": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+      "license": "BSD-3-Clause"
+    },
+    "lora-anime": {
+      "path": "lora/anime-redmond.safetensors",
+      "url": "https://huggingface.co/artificialguybr/ANIME-REDMOND-ZIMAGE/resolve/37d723767fcd7fa7f15e9de0258c9d7d34586682/%5BZImage.Turbo%5DAnime_Redmond.safetensors",
+      "size": 85094880,
+      "sha256": "bc4616dccc270f933816c5b30f243fdc38474167bd72ff4a720daaec36fc7d4c",
+      "license": "Apache-2.0"
     }
   },
   "tiers": {
@@ -160,6 +174,20 @@
       0
     ],
     "fps": 16
+  },
+  "upscale": {
+    "name": "Real-ESRGAN x4plus",
+    "file": "esrgan",
+    "factor": 4,
+    "tile": 128
+  },
+  "styles": {
+    "animelora": {
+      "label": "Anime (detailed)",
+      "file": "lora-anime",
+      "trigger": "Anime, AnimedREDAF",
+      "multiplier": 1
+    }
   },
   "safety": "safety"
 }

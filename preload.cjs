@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld("owngen", {
   cancelGeneration: call("gen:cancel"),
   license: { activate: call("license:activate"), deactivate: call("license:deactivate") },
   video: { install: call("video:install"), cancel: call("video:cancel"), remove: call("video:remove"), generate: call("video:start") },
+  extras: { install: call("extra:install"), cancel: call("extra:cancel") },
+  source: { pick: call("source:pick"), fromHistory: call("source:fromHistory"), clear: call("source:clear") },
+  upscale: { start: call("upscale:start"), cancel: call("upscale:cancel") },
   history: {
     list: call("history:list"), image: call("history:image"), reveal: call("history:reveal"),
     open: call("history:open"), saveAs: call("history:saveAs"), copy: call("history:copy"),
@@ -30,5 +33,6 @@ contextBridge.exposeInMainWorld("owngen", {
   onGeneration: subscribe("gen:event"),
   onEngine: subscribe("engine:status"),
   onVideoPack: subscribe("video:event"),
+  onExtra: subscribe("extra:event"),
   onLicense: subscribe("license:changed"),
 });

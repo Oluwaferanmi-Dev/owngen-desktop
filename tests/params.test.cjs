@@ -119,3 +119,28 @@ test("video: refuses bad requests and PCs without video", () => {
   assert.throws(() => p.buildVideo({ ...good, seed: -1 }, ok), /Seed/);
   assert.throws(() => p.buildVideo({ ...good, style: "nope" }, ok), /style/);
 });
+
+const anime = { label: "Anime (detailed)", trigger: "Anime, AnimedREDAF", multiplier: 1, file: "anime.safetensors", installed: true };
+const fox = { prompt: " a fox ", size: "square", steps: 8, seed: null, style: "none" };
+const lim = { sizes: ["square"] };
+test("style model (LoRA): added to the request by file name, with its trigger words in front", () => {
+  const { engine, record } = p.build({ ...fox, style: "animelora" }, lim, { loraStyles: { animelora: anime } });
+  assert.equal(engine.prompt, "Anime, AnimedREDAF, a fox");
+  assert.deepEqual(engine.lora, [{ path: "anime.safetensors", multiplier: 1 }]);
+  assert.equal(record.style, "animelora");
+  assert.equal(record.prompt, "a fox", "history keeps the prompt as typed");
+});
+test("style model: refused until downloaded; unknown styles and look-alike names are refused", () => {
+  assert.throws(() => p.build({ ...fox, style: "animelora" }, lim, { loraStyles: { animelora: { ...anime, installed: false } } }), /Download the Anime \(detailed\) style first/);
+  assert.throws(() => p.build({ ...fox, style: "animelora" }, lim), /Unknown style/);
+  assert.throws(() => p.build({ ...fox, style: "constructor" }, lim, { loraStyles: {} }), /Unknown style/);
+  assert.equal(p.build({ ...fox, style: "photo" }, lim, { loraStyles: { animelora: anime } }).engine.lora, undefined, "ordinary styles add no style model");
+});
+test("image to image: strength is required in range and recorded", () => {
+  const { engine, record } = p.build({ ...fox, strength: 0.6 }, lim, { source: true });
+  assert.equal(engine.strength, 0.6);
+  assert.equal(record.strength, 0.6); assert.equal(record.fromPicture, true);
+  assert.equal(p.build({ ...fox, strength: 0.6 }, lim).engine.strength, undefined, "no starting picture, no strength");
+  for (const bad of [0, 0.1, 1, 2, "x", null, NaN]) assert.throws(() => p.build({ ...fox, strength: bad }, lim, { source: true }), /Change amount/, String(bad));
+  assert.ok(p.STRENGTH.min < p.STRENGTH.default && p.STRENGTH.default < p.STRENGTH.max);
+});

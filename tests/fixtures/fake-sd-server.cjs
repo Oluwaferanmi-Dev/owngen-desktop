@@ -72,10 +72,21 @@ async function run(job) {
   // The real engine draws progress bars while it loads a big model; for a clip they run to tens of kilobytes.
   if (videoMode) for (let i = 0; i < 400; i++) process.stdout.write(`  |${"=".repeat(i % 50)}>${" ".repeat(50 - (i % 50))}| ${i}/825 - 9.1it/s\r`);
   for (const l of p.lora || []) {
+    console.log(`[I] lora ${l.path} x${l.multiplier}`);
     if (!loraDir || !fs.existsSync(path.join(loraDir, l.path))) {
       console.log(`[E] can not find lora '${l.path}'`);
       job.status = "failed"; job.error = { code: "generation_failed", message: "lora not found" }; return;
     }
+  }
+  // Image to image: the starting picture must be a real PNG of the requested size, and strength must be sensible.
+  if (p.init_image !== undefined) {
+    let src;
+    try { src = png.decode(Buffer.from(p.init_image, "base64")); } catch { src = null; }
+    if (!src || src.width !== p.width || src.height !== p.height || !(p.strength > 0 && p.strength <= 1)) {
+      console.log("[E] bad init image");
+      job.status = "failed"; job.error = { code: "generation_failed", message: "bad init image" }; return;
+    }
+    console.log(`[I] init image ${src.width}x${src.height} strength ${p.strength}`);
   }
   const steps = p.sample_params?.sample_steps || 8;
   set({ stage: "sampling", completed: 0, total: steps, unit: "steps" });

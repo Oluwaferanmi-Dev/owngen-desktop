@@ -22,7 +22,8 @@ const archives = {
 };
 const blobs = { d3: crypto.randomBytes(200_000), d6: crypto.randomBytes(260_000), l4: crypto.randomBytes(150_000), l6: crypto.randomBytes(170_000),
   vae: crypto.randomBytes(30_000), nsfw: crypto.randomBytes(20_000),
-  wan: crypto.randomBytes(120_000), lora: crypto.randomBytes(40_000), umt5: crypto.randomBytes(90_000), tae: crypto.randomBytes(10_000) };
+  wan: crypto.randomBytes(120_000), lora: crypto.randomBytes(40_000), umt5: crypto.randomBytes(90_000), tae: crypto.randomBytes(10_000),
+  esr: crypto.randomBytes(70_000), anime: crypto.randomBytes(50_000) };
 
 function manifestFor(base, { engineZips = ["engine.zip", "cudart.zip"] } = {}) {
   const f = (key, name) => ({ path: name, url: `${base}m/${key}`, size: blobs[key].length, sha256: sha(blobs[key]), license: "Apache-2.0" });
@@ -31,7 +32,10 @@ function manifestFor(base, { engineZips = ["engine.zip", "cudart.zip"] } = {}) {
     engine: { release: "test-1", commit: "abc", exe: "sd-server.exe", installedBytes: 300_000,
       archives: engineZips.map((n) => ({ name: n, url: `${base}a/${n}`, size: archives[n].length, sha256: sha(archives[n]) })) },
     files: { d3: f("d3", "z-q3.gguf"), d6: f("d6", "z-q6.gguf"), l4: f("l4", "qwen-q4.gguf"), l6: f("l6", "qwen-q6.gguf"), vae: f("vae", "ae.safetensors"), nsfw: f("nsfw", "nsfw.onnx"),
-      wan: f("wan", "video/wan.gguf"), lora: f("lora", "video/lora/fastwan.safetensors"), umt5: f("umt5", "video/umt5.gguf"), tae: f("tae", "video/taew2_2.safetensors") },
+      wan: f("wan", "video/wan.gguf"), lora: f("lora", "video/lora/fastwan.safetensors"), umt5: f("umt5", "video/umt5.gguf"), tae: f("tae", "video/taew2_2.safetensors"),
+      esr: f("esr", "upscale/esrgan.pth"), anime: f("anime", "lora/anime.safetensors") },
+    upscale: { name: "Test enlarger", file: "esr", factor: 4, tile: 96 },
+    styles: { animelora: { label: "Anime (detailed)", file: "anime", trigger: "Anime, AnimedREDAF", multiplier: 1 } },
     tiers: { low: { diffusion: "d3", llm: "l4", vae: "vae" }, medium: { diffusion: "d3", llm: "l4", vae: "vae" },
       standard: { diffusion: "d6", llm: "l6", vae: "vae" }, high: { diffusion: "d6", llm: "l6", vae: "vae" } },
     video: { name: "Test video", diffusion: "wan", t5: "umt5", tae: "tae", lora: "lora", steps: 3, sampler: "lcm", sigmas: [1, 0.757, 0.522, 0], fps: 16 },
@@ -207,7 +211,9 @@ test("the shipped manifest is complete and pinned", () => {
     assert.match(f.sha256, /^[0-9a-f]{64}$/, k);
     assert.ok(f.size > 1e6, k);
     const pinned = /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//.test(f.url)
-      || /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\//.test(f.url);
+      || /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\//.test(f.url)
+      // a release asset: tied to a release tag, and the SHA-256 above pins the exact bytes
+      || /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/v?[\w.-]+\//.test(f.url);
     assert.ok(pinned, `${k} is pinned to a commit`);
   }
   for (const t of ["low", "medium", "standard", "high"]) for (const k of ["diffusion", "llm", "vae"]) assert.ok(m.files[m.tiers[t][k]], `${t}.${k}`);
@@ -216,6 +222,16 @@ test("the shipped manifest is complete and pinned", () => {
   assert.match(m.files[m.video.lora].path, /^video\/lora\/[^/]+$/, "the LoRA has a folder of its own (the engine scans it)");
   assert.deepEqual(m.video.sigmas, [1, 0.757, 0.522, 0]);
   assert.equal(m.video.steps, 3);
+  // add-ons: the picture enlarger and the style models
+  assert.ok(m.files[m.upscale.file]); assert.match(m.files[m.upscale.file].path, /^upscale\/[^/]+\.pth$/);
+  assert.equal(m.upscale.factor, 4);
+  for (const [k, st] of Object.entries(m.styles)) {
+    assert.match(k, /^[a-z]+$/, "style keys are plain words");
+    assert.ok(m.files[st.file], `style ${k}`); assert.match(m.files[st.file].path, /^lora\/[^/]+\.safetensors$/, "style models share one folder, which holds nothing else");
+    assert.ok(st.trigger && st.label, k);
+    assert.match(m.files[st.file].license, /^(Apache-2\.0|MIT|BSD-3-Clause)$/, `${k} has a licence that allows redistribution`);
+  }
+  assert.match(m.files[m.upscale.file].license, /^(Apache-2\.0|MIT|BSD-3-Clause)$/);
 });
 
 const videoBytes = blobs.wan.length + blobs.lora.length + blobs.umt5.length + blobs.tae.length;
@@ -281,5 +297,63 @@ test("repair re-checks installed video files and removes damaged ones", async ()
   await e.run({ repair: true });
   assert.equal(fs.existsSync(wan), false);
   assert.equal(e.setup.videoState().installed, false);
+  e.close();
+});
+
+test("add-ons: nothing is downloaded by setup; the enlarger comes on request", async () => {
+  const e = await env();
+  await e.run();
+  assert.equal(fs.existsSync(path.join(e.paths.models, "upscale")), false);
+  const before = e.setup.upscaleInfo();
+  assert.deepEqual({ ...before, model: undefined }, { id: "upscale", name: "Test enlarger", model: undefined, tile: 96, factor: 4, installed: false, installing: false, totalBytes: blobs.esr.length, downloadBytes: blobs.esr.length });
+  const events = [];
+  await e.setup.installExtra("upscale", { emit: (ev) => events.push(ev) });
+  assert.equal(events.at(-1).type, "complete");
+  assert.ok(events.every((ev) => ev.extra === "upscale"));
+  assert.ok(events.some((ev) => ev.type === "progress"));
+  assert.ok(fs.readFileSync(e.setup.upscaleInfo().model).equals(blobs.esr));
+  assert.equal(e.setup.upscaleInfo().installed, true);
+  const n = e.requests.length;
+  await e.setup.installExtra("upscale", { emit: () => {} });
+  assert.equal(e.requests.length, n, "a second request downloads nothing");
+  e.close();
+});
+test("add-ons: a style model is its own download; the engine gets the style folder only once one is installed", async () => {
+  const e = await env();
+  await e.run();
+  const plain = e.setup.engineArgs("low");
+  assert.equal(plain.includes("--lora-model-dir"), false);
+  assert.deepEqual(e.setup.styleList().map((x) => [x.key, x.label, x.installed, x.file, x.trigger]), [["animelora", "Anime (detailed)", false, "anime.safetensors", "Anime, AnimedREDAF"]]);
+  await e.setup.installExtra("style:animelora", { emit: () => {} });
+  assert.equal(e.setup.styleList()[0].installed, true);
+  const args = e.setup.engineArgs("low");
+  assert.equal(args[args.indexOf("--lora-model-dir") + 1], path.join(e.paths.models, "lora"));
+  assert.notDeepEqual(args, plain, "the engine restarts to see the new style");
+  assert.deepEqual(fs.readdirSync(path.join(e.paths.models, "lora")), ["anime.safetensors"], "the style folder holds only the style model");
+  e.close();
+});
+test("add-ons: unknown names, busy downloads and a full disk are refused", async () => {
+  const e = await env({ free: 1000 });
+  await assert.rejects(() => e.setup.installExtra("style:../../x", { emit: () => {} }), (err) => err.code === "not_available");
+  await assert.rejects(() => e.setup.installExtra("style:constructor", { emit: () => {} }), (err) => err.code === "not_available");
+  await assert.rejects(() => e.setup.installExtra("video", { emit: () => {} }), (err) => err.code === "not_available");
+  const events = [];
+  await assert.rejects(() => e.setup.installExtra("upscale", { emit: (ev) => events.push(ev) }), (err) => err.code === "disk_space");
+  assert.equal(events.at(-1).type, "failed"); assert.equal(events.at(-1).extra, "upscale");
+  e.close();
+});
+test("add-ons: a download can be paused and resumed", async () => {
+  const e = await env({ slow: true });
+  const ac = new AbortController();
+  const events = [];
+  const p = e.setup.installExtra("upscale", { emit: (ev) => events.push(ev), signal: ac.signal });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(e.setup.isExtraRunning(), true);
+  assert.equal(e.setup.upscaleInfo().installing, true);
+  await assert.rejects(() => e.setup.installExtra("style:animelora", { emit: () => {} }), (err) => err.code === "busy");
+  ac.abort();
+  await assert.rejects(p, (err) => err.code === "cancelled");
+  assert.equal(events.at(-1).code, "cancelled");
+  assert.equal(e.setup.isExtraRunning(), false);
   e.close();
 });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, unwrap, errCode, errText } from "./api";
-import type { AppState, EngineStatus, Form, GenEvent, HistoryItem, Mode } from "./types";
+import type { AppState, EngineStatus, Form, GenEvent, HistoryItem, Mode, SourcePicture } from "./types";
+import { useExtras, mb } from "./extras";
 import { Button, Notice, Progress, Segmented, useToast } from "./ui";
 import { Icon } from "./icons";
 
@@ -21,10 +22,14 @@ const VIDEO_HINTS: Record<string, string> = {
 const STEP_SLIDER = { min: 4, max: 20 };
 const gb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
 
-export function StudioView({ state, form, setForm, engine, onGenerated, onRepair, onRefresh, hidden }:
+export function StudioView({ state, form, setForm, engine, onGenerated, onRepair, onRefresh, hidden, source, setSource }:
   { state: AppState; form: Form; setForm: (f: Form) => void; engine: EngineStatus | null; hidden: boolean;
+    source: SourcePicture | null; setSource: (s: SourcePicture | null) => void;
     onGenerated: (r: Result) => void; onRepair: () => void; onRefresh: () => Promise<void> | void }) {
-  const { presets, hardware, video } = state;
+  const { presets, hardware, video, extras: addons } = state;
+  const extras = useExtras(onRefresh);
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const [working, setWorking] = useState<"make" | "enlarge">("make");
   const limits = hardware.limits;
   const mode: Mode = form.mode;
   const [busy, setBusy] = useState(false);
@@ -40,6 +45,7 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
   const toast = useToast();
   const startedAt = useRef(0);
   const result = results[mode], error = errors[mode];
+  const loraStyle = (k: string) => addons.styles.find((x) => x.key === k);
 
   useEffect(() => api().onGeneration(setEv), []);
   useEffect(() => api().onVideoPack((e) => {
@@ -62,15 +68,54 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
     const m = mode;
     setBusy(true); setCancelling(false); setErrors((x) => ({ ...x, [m]: null })); setEv(null); setElapsed(0);
     startedAt.current = Date.now();
+    setWorking("make");
     try {
-      const r = await unwrap(m === "video" ? api().video.generate(form) : api().generate(form));
+      // Style models and starting pictures are for images only.
+      const r = await unwrap(m === "video" ? api().video.generate({ ...form, style: loraStyle(form.style) ? "none" : form.style }) : api().generate({ ...form, source: source?.id ?? null }));
       setResults((x) => ({ ...x, [m]: r })); onGenerated(r);
     } catch (e) {
       if (errCode(e) === "cancelled") toast.show("Generation cancelled");
       else setErrors((x) => ({ ...x, [m]: { code: errCode(e), message: errText(e) } }));
     } finally { setBusy(false); setEv(null); }
   }
-  async function cancel() { setCancelling(true); await api().cancelGeneration(); }
+  async function cancel() { setCancelling(true); await (working === "enlarge" ? api().upscale.cancel() : api().cancelGeneration()); }
+
+  // Picks the size whose shape is closest to the starting picture's.
+  function matchSize(src: SourcePicture) {
+    const r = src.width / src.height;
+    const best = limits.sizes.reduce((a, b) => (Math.abs(Math.log(presets.sizes[b].width / presets.sizes[b].height / r)) < Math.abs(Math.log(presets.sizes[a].width / presets.sizes[a].height / r)) ? b : a));
+    set({ size: best });
+  }
+  async function chooseSource() {
+    setSourceError(null);
+    try { const s = await unwrap(api().source.pick()); if (s) { setSource(s); matchSize(s); } } catch (e) { setSourceError(errText(e)); }
+  }
+  async function useAsSource(id: string) {
+    setSourceError(null);
+    try { const s = await unwrap(api().source.fromHistory(id)); setSource(s); matchSize(s); set({ mode: "image" }); toast.show("Starting picture set"); } catch (e) { toast.show(errText(e)); }
+  }
+  async function removeSource() { setSource(null); await api().source.clear(); }
+  // A style model (LoRA) is downloaded the first time it is chosen.
+  async function pickStyle(k: string) {
+    const x = loraStyle(k);
+    if (!x || x.installed) { set({ style: k }); return; }
+    try { await extras.ensure(x); set({ style: k }); toast.show(`${x.label} style ready`); } catch (e) { toast.show((e as Error).message); }
+  }
+  // Makes a picture four times larger; the enlarger is downloaded first if needed.
+  async function enlarge(item: HistoryItem) {
+    const u = addons.upscale;
+    if (!u || busy) return;
+    try { await extras.ensure(u); } catch (e) { toast.show((e as Error).message); return; }
+    setBusy(true); setWorking("enlarge"); setCancelling(false); setErrors((x) => ({ ...x, image: null })); setEv(null); setElapsed(0);
+    startedAt.current = Date.now();
+    try {
+      const r = await unwrap(api().upscale.start(item.id));
+      setResults((x) => ({ ...x, image: r })); onGenerated(r); toast.show(`Enlarged to ${r.item.width}×${r.item.height}`);
+    } catch (e) {
+      if (errCode(e) === "cancelled") toast.show("Cancelled");
+      else setErrors((x) => ({ ...x, image: { code: errCode(e), message: errText(e) } }));
+    } finally { setBusy(false); setEv(null); }
+  }
   async function installVideo() {
     setPackError(null);
     setPack({ fraction: 0, detail: "Starting the download…" });
@@ -82,6 +127,7 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
   const v = mode === "video";
   const stage = ev?.stage;
   const stageText = cancelling ? "Cancelling…"
+    : stage === "upscaling" ? (ev?.event === "progress" ? `Enlarging · part ${ev.step} of ${ev.total}` : "Getting ready to enlarge…")
     : stage === "loading" ? (v ? "Loading the video model — the first clip takes a few minutes…" : "Loading the model — the first image takes longer…")
     : stage === "preparing" ? "Reading your prompt…"
     : stage === "generating" && ev?.event === "progress" ? (v ? `Drawing the clip · step ${ev.step} of ${ev.total}` : `Step ${ev.step} of ${ev.total}`)
@@ -141,7 +187,42 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
             {Object.entries(presets.styles).map(([k, s]) => (
               <button key={k} type="button" role="radio" aria-checked={form.style === k} className={form.style === k ? "chip on" : "chip"} disabled={busy} onClick={() => set({ style: k })}>{s.label}</button>
             ))}
+            {!v && addons.styles.map((x) => (
+              <button key={x.key} type="button" role="radio" aria-checked={form.style === x.key} className={form.style === x.key ? "chip on" : "chip"} disabled={busy || !!extras.progress}
+                title={x.installed ? undefined : `Download this style (${mb(x.totalBytes)})`} onClick={() => void pickStyle(x.key)}>
+                {x.label}{!x.installed && <> <Icon name="download" size={12} /></>}
+              </button>
+            ))}
           </div>
+          {extras.progress?.id.startsWith("style:") && (
+            <div className="addon-progress">
+              <Progress value={extras.progress.fraction} label="Style download" />
+              <span className="muted small">{extras.progress.detail}</span>
+              <Button variant="ghost" icon="x" onClick={extras.cancel}>Pause download</Button>
+            </div>
+          )}
+          {!v && addons.styles.some((x) => !x.installed) && <p className="hint">Styles with a <Icon name="download" size={12} /> arrive as a small one-time download.</p>}
+
+          {!v && (
+            <>
+              <div className="field-label">Starting picture <span className="count">optional</span></div>
+              {source ? (
+                <>
+                  <div className="source">
+                    <img src={source.thumb} alt="" />
+                    <div><strong title={source.name}>{source.name}</strong><small>{source.width}×{source.height}</small></div>
+                    <Button variant="ghost" icon="x" aria-label="Remove starting picture" title="Remove" disabled={busy} onClick={() => void removeSource()} />
+                  </div>
+                  <label className="range"><span>How much to change <b>{form.strength < 0.45 ? "Light" : form.strength < 0.75 ? "Balanced" : "Mostly new"}</b></span>
+                    <input type="range" aria-label="How much to change" min={presets.strength.min} max={presets.strength.max} step={0.05} value={form.strength} disabled={busy}
+                      onChange={(e) => set({ strength: +e.target.value })} /></label>
+                  <p className="hint">The prompt describes what the new picture should show. Low keeps more of your picture; high follows the prompt more.</p>
+                </>
+              ) : <Button icon="image" disabled={busy} onClick={() => void chooseSource()}>Choose a picture…</Button>}
+              {sourceError && <Notice kind="error">{sourceError}</Notice>}
+              <p className="hint">Only use pictures you have the right to use. The safety filter checks the starting picture and the result. Don’t make pictures of real people without their permission.</p>
+            </>
+          )}
 
           {v ? (
             <>
@@ -222,12 +303,20 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
       </form>
 
       <section className="stage" aria-live="polite">
+        {!busy && extras.progress?.id === "upscale" && (
+          <div className="addon-progress">
+            <strong>Downloading the picture enlarger</strong>
+            <Progress value={extras.progress.fraction} label="Enlarger download" />
+            <span className="muted small">{extras.progress.detail}</span>
+            <Button variant="ghost" icon="x" onClick={extras.cancel}>Pause download</Button>
+          </div>
+        )}
         {busy ? (
           <div className="generating">
             <span className="spinner big" />
             <strong>{stageText}</strong>
-            <Progress value={stage === "generating" || stage === "loading" ? fraction : null} label="Generation progress" />
-            <span className="muted">{elapsed}s · Generating on your GPU, nothing leaves your PC</span>
+            <Progress value={stage === "generating" || stage === "loading" || stage === "upscaling" ? fraction : null} label="Generation progress" />
+            <span className="muted">{elapsed}s · {working === "enlarge" ? "Enlarging on your GPU. Large pictures can take a minute or two." : "Generating on your GPU, nothing leaves your PC"}</span>
           </div>
         ) : v && videoPanel ? videoPanel
         : result ? (
@@ -236,10 +325,12 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
               ? <video src={result.src} autoPlay loop muted playsInline controls aria-label={result.item.prompt} />
               : <img src={result.src} alt={result.item.prompt} />}
             <figcaption>
-              <span className="muted">{result.item.width}×{result.item.height}{result.item.kind === "video" && result.item.frames && result.item.fps ? ` · ${(result.item.frames / result.item.fps).toFixed(1)} s clip` : ""} · seed {result.item.seed} · {result.item.seconds.toFixed(1)}s</span>
+              <span className="muted">{result.item.width}×{result.item.height}{result.item.upscaler ? " · enlarged" : ""}{result.item.kind === "video" && result.item.frames && result.item.fps ? ` · ${(result.item.frames / result.item.fps).toFixed(1)} s clip` : ""} · seed {result.item.seed} · {result.item.seconds.toFixed(1)}s</span>
               <div className="actions">
                 <Button icon="download" onClick={() => act("", api().history.saveAs(result.item.id))}>Save as…</Button>
                 {result.item.kind !== "video" && <Button icon="copy" onClick={() => act("Image copied", unwrap(api().history.copy(result.item.id)))}>Copy</Button>}
+                {result.item.kind !== "video" && addons.upscale && <Button icon="sparkle" title="Make this picture four times larger" onClick={() => void enlarge(result.item)}>{addons.upscale.installed ? "Enlarge 4×" : `Enlarge 4× (${mb(addons.upscale.totalBytes)} download)`}</Button>}
+                {result.item.kind !== "video" && <Button icon="image" title="Use this picture as the starting point for a new one" onClick={() => void useAsSource(result.item.id)}>Use as starting picture</Button>}
                 <Button icon="folder" onClick={() => act("", api().history.reveal(result.item.id))}>Show in folder</Button>
                 <Button icon="lock" title="Keep this seed to reproduce the result" onClick={() => { set({ seed: result.item.seed }); toast.show(`Seed ${result.item.seed} locked`); }}>Use seed</Button>
               </div>

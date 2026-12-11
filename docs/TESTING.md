@@ -100,6 +100,21 @@ Test builds have activation switched off. Once the license service is live, a bu
    same key activates at once: the same PC never counts as a second one.
 5. A refunded test purchase stops working at the next online check (within a week, or at once after changing the clock).
 
+## 10. Enlarge, style and starting picture (0.6.0)
+What has been checked: unit tests, and the end-to-end suite with a fake engine (downloads, buttons, requests that reach the engine,
+errors). On the real engine (Linux, CPU, Lite pack) we saw: Real-ESRGAN enlarges 4× and looks sharper than a plain enlargement
+(740×660 → 2960×2640 took 532 s on a 4-core CPU); a starting picture keeps its layout and takes the prompt's content (512×512,
+strength 0.65, 6 steps); the anime style model loads ("480 / 480 LoRA tensors applied") and gives a clear anime look.
+**Not yet checked on a Windows GPU:** speed of all three, `sd-cli.exe` actually running there (it is in the engine zip), and
+memory use of the enlarger on a 4 GB card. Pixel-art style models were tried and did not work on the Lite pack, so none is shipped.
+To test (needs the engine installed):
+1. Make a picture. **Enlarge 4×** → a 67 MB download, then the picture appears in History at 4× size, and opens normally.
+2. Create → image → style **Anime (detailed)** → downloads (85 MB), then makes an anime-looking picture. Other styles still work.
+3. **Choose a picture…** (a JPG or PNG) → pick a strength → Generate. Low strength should stay close to the picture, high should follow the prompt.
+4. A picture the content filter blocks (or a file that isn't a picture) is refused with a message.
+5. Copy diagnostics after each: it lists `upscale:` lines, the style and "from a picture" on the picture's line.
+Send the diagnostics and how long each took (and the card).
+
 ## Testing a different model pack by hand (0.4.1+)
 
 OwnGen picks the pack from your GPU memory. To try a bigger one on a smaller card (for example Standard on a 4 GB card):

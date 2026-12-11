@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, unwrap, errText } from "./api";
-import type { AppState, EngineStatus, Form, HistoryItem } from "./types";
+import type { AppState, EngineStatus, Form, HistoryItem, SourcePicture } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
 import { SetupView } from "./SetupView";
 import { ActivateView } from "./ActivateView";
@@ -21,6 +21,7 @@ export function App() {
   const [count, setCount] = useState<number | null>(null);
   const [repair, setRepair] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [source, setSource] = useState<SourcePicture | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const refresh = useCallback(async () => {
@@ -79,16 +80,17 @@ export function App() {
   else if (!state.setup.ready || repair) body = <SetupView state={state} repair={repair} onDone={() => { setRepair(false); setEngine(null); void refresh(); }} />;
   else body = (
     <>
-      <StudioView state={state} form={form} setForm={updateForm} engine={engine} hidden={tab !== "create"}
+      <StudioView state={state} form={form} setForm={updateForm} engine={engine} hidden={tab !== "create"} source={source} setSource={setSource}
         onGenerated={() => setCount((c) => (c ?? 0) + 1)} onRepair={() => setRepair(true)} onRefresh={refresh} />
       {tab === "history" && (
-        <HistoryView state={state} onCount={setCount} onCreate={() => setTab("create")}
+        <HistoryView state={state} onCount={setCount} onCreate={() => setTab("create")} onRefresh={refresh}
+          onStartFrom={(s) => { setSource(s); updateForm(sanitize({ ...form, mode: "image" }, state)); setTab("create"); }}
           onUse={(i: HistoryItem) => {
             // Items made by the old engine (0.3 and older) bring back the prompt, style and seed only.
             const base = { ...form, prompt: i.prompt, style: i.style, seed: i.seed };
             const next = !i.model ? base
               : i.kind === "video" ? { ...base, mode: "video" as const, videoSize: i.size, videoLength: i.length ?? form.videoLength }
-              : { ...base, mode: "image" as const, quality: i.quality, size: i.size, steps: i.steps };
+              : { ...base, mode: "image" as const, quality: i.quality, size: i.size, steps: i.steps, strength: i.strength ?? form.strength };
             updateForm(sanitize(next, state));
             setTab("create");
           }} />
@@ -115,7 +117,8 @@ function sanitize(f: Form, s: AppState): Form {
     quality: quality === "custom" ? "custom" : quality,
     steps: quality === "custom" ? steps : presets.quality[quality].steps,
     size: hardware.limits.sizes.includes(f.size) ? f.size : hardware.limits.defaultSize,
-    style: presets.styles[f.style] ? f.style : "none",
+    style: presets.styles[f.style] || s.extras.styles.some((x) => x.key === f.style && x.installed) ? f.style : "none",
+    strength: typeof f.strength === "number" && f.strength >= presets.strength.min && f.strength <= presets.strength.max ? f.strength : presets.strength.default,
     seed: typeof f.seed === "number" ? f.seed : null,
     mode: f.mode === "video" ? "video" : "image",
     videoSize: presets.video.sizes[f.videoSize] ? f.videoSize : d.videoSize,

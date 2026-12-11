@@ -15,13 +15,27 @@ export type Presets = {
   styles: Record<string, StylePreset>;
   defaults: Form;
   steps: { min: number; max: number };
+  strength: { min: number; max: number; default: number };
   video: { sizes: Record<string, SizePreset>; lengths: Record<string, LengthPreset>; fps: number };
 };
 export type Mode = "image" | "video";
 export type Form = {
   mode: Mode; prompt: string; quality: string; size: string; style: string; steps: number; seed: number | null;
-  videoSize: string; videoLength: string;
+  videoSize: string; videoLength: string; strength: number;
 };
+// What generate() receives: the form plus the id of the chosen starting picture (image to image), if any.
+export type GenerateInput = Form & { source?: string | null };
+// Optional downloads: the picture enlarger and the style models.
+export type ExtraBase = { id: string; installed: boolean; installing: boolean; totalBytes: number; downloadBytes: number };
+export type UpscaleInfo = ExtraBase & { name: string; tile: number; factor: number };
+export type StyleExtra = ExtraBase & { key: string; label: string; trigger: string; multiplier: number; file: string };
+export type Extras = { upscale: UpscaleInfo | null; styles: StyleExtra[] };
+export type ExtraEvent =
+  | { type: "progress"; extra: string; id: string; fraction: number; detail: string }
+  | { type: "complete"; extra: string }
+  | { type: "failed"; extra: string; code: string; message: string };
+// The starting picture for image to image, as the main process describes it.
+export type SourcePicture = { id: string; name: string; width: number; height: number; thumb: string };
 // Video on this PC: whether the card allows it, and whether the Video pack is downloaded.
 export type VideoInfo = {
   ok: boolean; forced: boolean; reason: string | null; offered: boolean; installed: boolean; installing: boolean;
@@ -35,7 +49,7 @@ export type LicenseInfo = {
 };
 export type SetupState = { engine: boolean; model: boolean; ready: boolean; tier: Tier; downloadBytes: { engine: number; model: number } };
 export type AppState = {
-  version: string; hardware: Hardware; setup: SetupState; presets: Presets; video: VideoInfo; license: LicenseInfo;
+  version: string; hardware: Hardware; setup: SetupState; presets: Presets; video: VideoInfo; extras: Extras; license: LicenseInfo;
   settings: Settings; outputDir: string; root: string;
 };
 // Items from OwnGen 0.3 and older may be videos, or carry a negative prompt and guidance.
@@ -45,6 +59,7 @@ export type HistoryItem = {
   model?: string; negative?: string; guidance?: number;
   prompt: string; quality: string; size: string; style: string; length?: string;
   steps: number; seed: number; seconds: number; width: number; height: number;
+  strength?: number; fromPicture?: boolean; sourceName?: string; upscaledFrom?: string; upscaler?: string;
   createdAt: string;
 };
 export type SetupEvent =
@@ -54,7 +69,7 @@ export type SetupEvent =
   | { type: "log"; line: string }
   | { type: "complete" }
   | { type: "failed"; code: string; message: string };
-export type GenStage = "starting" | "loading" | "preparing" | "generating" | "finishing" | "checking" | "saving";
+export type GenStage = "starting" | "loading" | "preparing" | "generating" | "finishing" | "checking" | "saving" | "upscaling";
 export type VideoPackEvent =
   | { type: "progress"; id: string; fraction: number; detail: string }
   | { type: "complete" }
@@ -70,9 +85,12 @@ export interface OwnGenApi {
   startSetup(opts?: { repair?: boolean }): Promise<Env<void>>;
   cancelSetup(): Promise<Env<void>>;
   warmup(): Promise<Env<void>>;
-  generate(form: Form): Promise<Env<{ item: HistoryItem; src: string }>>;
+  generate(form: GenerateInput): Promise<Env<{ item: HistoryItem; src: string }>>;
   cancelGeneration(): Promise<Env<void>>;
   license: { activate(key: string): Promise<Env<LicenseInfo>>; deactivate(): Promise<Env<LicenseInfo>> };
+  extras: { install(id: string): Promise<Env<void>>; cancel(): Promise<Env<void>> };
+  source: { pick(): Promise<Env<SourcePicture | null>>; fromHistory(id: string): Promise<Env<SourcePicture>>; clear(): Promise<Env<void>> };
+  upscale: { start(id: string): Promise<Env<{ item: HistoryItem; src: string }>>; cancel(): Promise<Env<void>> };
   video: {
     install(): Promise<Env<void>>; cancel(): Promise<Env<void>>; remove(): Promise<Env<VideoInfo>>;
     generate(form: Form): Promise<Env<{ item: HistoryItem; src: string }>>;
@@ -91,6 +109,7 @@ export interface OwnGenApi {
   onGeneration(fn: (e: GenEvent) => void): () => void;
   onEngine(fn: (e: EngineStatus) => void): () => void;
   onVideoPack(fn: (e: VideoPackEvent) => void): () => void;
+  onExtra(fn: (e: ExtraEvent) => void): () => void;
   onLicense(fn: (e: LicenseInfo) => void): () => void;
 }
 declare global { interface Window { owngen: OwnGenApi } }

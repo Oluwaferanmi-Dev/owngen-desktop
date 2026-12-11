@@ -249,3 +249,21 @@ test("an engine started for video refuses image requests (the app must restart i
 test("video progress: tiling is part of finishing", () => {
   assert.deepEqual(mapProgress({ stage: "tiling", completed: 2, total: 10 }), { event: "stage", stage: "finishing" });
 });
+
+test("style models and a starting picture are sent to the engine", async () => {
+  const dir = tmp();
+  const f = (n) => { const x = path.join(dir, n); fs.writeFileSync(x, "x"); return x; };
+  const args = ["--diffusion-model", f("d.gguf"), "--llm", f("l.gguf"), "--vae", f("v.safetensors"), "--lora-model-dir", dir, "--offload-to-cpu"];
+  f("anime.safetensors");
+  const e = track(new Engine({ exe: process.execPath, prefixArgs: [FAKE], args, cwd: dir, keyDir: path.join(dir, "keys"), pollMs: 20, startupMs: 15000 }));
+  const initImage = png.encode(64, 48, Buffer.alloc(64 * 48 * 3, 90));
+  const r = await e.generate({ ...req, initImage, strength: 0.6, lora: [{ path: "anime.safetensors", multiplier: 1 }] });
+  assert.equal(png.decode(r.png).width, 64);
+  assert.match(e.tail, /lora anime\.safetensors x1/);
+  assert.match(e.tail, /init image 64x48 strength 0\.6/);
+  // a starting picture of the wrong size is refused by the engine and reported as a failed picture
+  await assert.rejects(() => e.generate({ ...req, width: 80, initImage, strength: 0.6 }), (err) => err.code === "generation_failed");
+  // a style model that is not in the folder fails clearly instead of being ignored
+  await assert.rejects(() => e.generate({ ...req, lora: [{ path: "missing.safetensors", multiplier: 1 }] }), (err) => err.code === "generation_failed");
+  await e.stop();
+});

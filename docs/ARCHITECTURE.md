@@ -3,6 +3,7 @@
 ```
 OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server.exe, CUDA 12 DLLs) + .owngen-engine.json
  ├ main.cjs  IPC, window     models/     Z-Image-Turbo GGUF, Qwen3-4B GGUF, FLUX VAE, NSFW classifier (.onnx)
+ │                           models/upscale/ lora/  optional: Real-ESRGAN x4plus; style models (LoRAs), one folder that holds nothing else
  │                           models/video/  optional video pack: Wan 2.2 5B GGUF, UMT5-XXL GGUF, TAEHV; lora/ FastWan LoRA
  ├ lib/                      downloads/  partial downloads (resumable); engine archives are deleted after unpacking
  │  ├ hardware.cjs  nvidia-smi probe, support verdict, Visual C++ runtime check
@@ -85,6 +86,17 @@ OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server
 Progress maps to the app's stages: starting → loading (per model part, with a bar) → preparing → generating (step x of y) →
 finishing → checking (content filter). A "loading" after sampling (the VAE loads late) is shown as finishing. A video job loads the text encoder, then the video model
 when sampling starts; the gap between the two is still shown as loading. `tiling` (decoding in tiles) is finishing.
+
+## Add-ons (0.6.0)
+- **Enlarge** (`lib/upscale.cjs`): runs `sd-cli -M upscale --upscale-model <esrgan.pth> --upscale-tile-size 128` (sd-cli ships next to
+  sd-server in the engine zip) on a copy of a History picture. The image engine is stopped first to free the GPU. Progress is read
+  from the tool's per-tile bar. The result is checked by the content filter (a 1024-px copy) and saved as a new History item.
+- **Style models**: manifest `styles` → files in `models/lora/`. When one is installed the image engine gets `--lora-model-dir`
+  (so it restarts once), and a request carries `lora: [{ path: "<file name>", multiplier }]` plus the trigger words in the prompt.
+  The engine takes only a bare file name from that folder.
+- **Starting picture** (image to image): `source:pick` / `source:fromHistory` hold one picture in the main process (≤ 2048 px, checked
+  by the content filter). `gen:start` crops it to the result's shape, and sends it as `init_image` (base64 PNG) with `strength`.
+- Add-on downloads use `setup.installExtra(id)`: one at a time, resumable, SHA-256 pinned like every other file.
 
 ## Error codes (engine.cjs, safety.cjs, setup.cjs)
 `out_of_memory, worker_crashed, generation_failed, model_invalid, engine_missing, engine_missing_dll, driver, startup_timeout,

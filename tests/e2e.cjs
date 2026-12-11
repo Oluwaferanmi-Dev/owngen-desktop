@@ -26,7 +26,8 @@ const archives = {
 };
 const blobs = { d3: crypto.randomBytes(1_500_000), d6: crypto.randomBytes(1_600_000), l4: crypto.randomBytes(900_000), l6: crypto.randomBytes(950_000),
   vae: crypto.randomBytes(200_000), nsfw: crypto.randomBytes(100_000),
-  wan: crypto.randomBytes(1_200_000), lora: crypto.randomBytes(300_000), umt5: crypto.randomBytes(900_000), tae: crypto.randomBytes(50_000) };
+  wan: crypto.randomBytes(1_200_000), lora: crypto.randomBytes(300_000), umt5: crypto.randomBytes(900_000), tae: crypto.randomBytes(50_000),
+  esr: crypto.randomBytes(700_000), anime: crypto.randomBytes(500_000) };
 const VIDEO_KEYS = ["wan", "lora", "umt5", "tae"];
 function manifestFor(base) {
   const f = (key, name) => ({ path: name, url: `${base}m/${key}`, size: blobs[key].length, sha256: sha(blobs[key]), license: "Apache-2.0" });
@@ -35,7 +36,10 @@ function manifestFor(base) {
     engine: { release: "e2e-1", commit: "abc", exe: "sd-server.exe", installedBytes: 2_000_000,
       archives: Object.keys(archives).map((n) => ({ name: n, url: `${base}a/${n}`, size: archives[n].length, sha256: sha(archives[n]) })) },
     files: { d3: f("d3", "z-q3.gguf"), d6: f("d6", "z-q6.gguf"), l4: f("l4", "qwen-q4.gguf"), l6: f("l6", "qwen-q6.gguf"), vae: f("vae", "ae.safetensors"), nsfw: f("nsfw", "nsfw.onnx"),
-      wan: f("wan", "video/wan.gguf"), lora: f("lora", "video/lora/fastwan.safetensors"), umt5: f("umt5", "video/umt5.gguf"), tae: f("tae", "video/taew2_2.safetensors") },
+      wan: f("wan", "video/wan.gguf"), lora: f("lora", "video/lora/fastwan.safetensors"), umt5: f("umt5", "video/umt5.gguf"), tae: f("tae", "video/taew2_2.safetensors"),
+      esr: f("esr", "upscale/esrgan.pth"), anime: f("anime", "lora/anime.safetensors") },
+    upscale: { name: "Test enlarger", file: "esr", factor: 4, tile: 128 },
+    styles: { animelora: { label: "Anime (detailed)", file: "anime", trigger: "Anime, AnimedREDAF", multiplier: 1 } },
     video: { name: "Wan test", diffusion: "wan", t5: "umt5", tae: "tae", lora: "lora", steps: 3, sampler: "lcm", sigmas: [1, 0.757, 0.522, 0], fps: 16 },
     tiers: { low: { diffusion: "d3", llm: "l4", vae: "vae", vaeTiling: true }, medium: { diffusion: "d3", llm: "l4", vae: "vae" },
       standard: { diffusion: "d6", llm: "l6", vae: "vae" }, high: { diffusion: "d6", llm: "l6", vae: "vae" } },
@@ -74,7 +78,21 @@ function installVideo(root, m) {
   }
 }
 
-async function launch({ gpus = GPU(4096), tier = "low", ready = true, video = false, base = "http://127.0.0.1:1/", size = { width: 1180, height: 780 }, env = {}, home: reuseHome, root: reuseRoot } = {}) {
+// Puts the enlarger in place, as its download would.
+function installEnlarger(root, m) {
+  fs.mkdirSync(path.join(root, "models", "upscale"), { recursive: true });
+  fs.writeFileSync(path.join(root, "models", m.files.esr.path), blobs.esr);
+}
+// A small picture to "choose" as the starting picture (the test run answers the file dialog with it).
+function startingPicture(dir, w = 240, h = 320) {
+  const rgb = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3; rgb[i] = x % 256; rgb[i + 1] = y % 256; rgb[i + 2] = 120; }
+  const file = path.join(dir, "my-photo.png");
+  fs.writeFileSync(file, png.encode(w, h, rgb));
+  return file;
+}
+
+async function launch({ gpus = GPU(4096), tier = "low", ready = true, video = false, enlarger = false, base = "http://127.0.0.1:1/", size = { width: 1180, height: 780 }, env = {}, home: reuseHome, root: reuseRoot } = {}) {
   const home = reuseHome || fs.mkdtempSync(path.join(os.tmpdir(), "og-home-"));
   const root = reuseRoot || fs.mkdtempSync(path.join(os.tmpdir(), "og-root-"));
   const manifest = path.join(root, "manifest.json");
@@ -83,6 +101,7 @@ async function launch({ gpus = GPU(4096), tier = "low", ready = true, video = fa
     fs.writeFileSync(manifest, JSON.stringify(m));
     if (ready) install(root, m, tier);
     if (video) installVideo(root, m);
+    if (enlarger) installEnlarger(root, m);
   }
   const app = await electron.launch({
     executablePath: ELECTRON, args: ["--no-sandbox", "--disable-gpu", APP],
@@ -107,7 +126,7 @@ const scenarios = {
     await page.getByText("Ready").waitFor({ timeout: 20000 });
     await shot(page, "01-studio-empty");
     // 4 GB GPU (Lite pack): starts on Detailed
-    assert.equal(await page.getByRole("radio", { name: "Detailed" }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.getByRole("radio", { name: "Detailed", exact: true }).getAttribute("aria-checked"), "true");
     await page.getByText(/^12 steps/).waitFor();
     // 4 GB GPU: only the smaller sizes are offered
     assert.equal(await page.getByRole("radio", { name: /1024×1024/ }).count(), 0);
@@ -369,14 +388,14 @@ const scenarios = {
   async "studio: persists settings across restarts"() {
     const first = await launch();
     await first.page.locator("#prompt").fill("persist me");
-    await first.page.getByRole("radio", { name: "Anime" }).click();
+    await first.page.getByRole("radio", { name: "Anime", exact: true }).click();
     await first.page.getByRole("radio", { name: /1024×576/ }).click();
     await first.page.waitForTimeout(900);
     await first.app.close();
     const { app, page } = await launch({ home: first.home, root: first.root });
     await page.locator("#prompt").waitFor();
     assert.equal(await page.locator("#prompt").inputValue(), "persist me");
-    assert.equal(await page.getByRole("radio", { name: "Anime" }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.getByRole("radio", { name: "Anime", exact: true }).getAttribute("aria-checked"), "true");
     assert.equal(await page.getByRole("radio", { name: /1024×576/ }).getAttribute("aria-checked"), "true");
     await app.close();
   },
@@ -505,6 +524,121 @@ const scenarios = {
     assert.match(diag, /--- recent images and clips \(newest last\) ---\n.*768x768 12 steps · pack Lite · total [\d.]+s \(prompt 7\.39s, sampling 31\.32s, decode 3\.64s\) · GPU memory in use 1234 MiB before, 1234 MiB after/);
     assert.doesNotMatch(diag, /A red fox/, "prompts never appear in diagnostics");
     await app.close();
+  },
+
+  async "add-ons: enlarge a picture 4x (the enlarger downloads on request), see it in History"() {
+    const files = await fileServer({ chunk: 150_000, everyMs: 30 });
+    const { app, page, home, problems } = await launch({ base: files.base, env: { OWNGEN_FAKE_STEP_DELAY: "0.02" } });
+    try {
+      await page.getByText("Ready").waitFor({ timeout: 20000 });
+      await page.locator("#prompt").fill("A lighthouse at dusk");
+      await page.getByRole("button", { name: "Generate" }).click();
+      await page.getByRole("img", { name: "A lighthouse at dusk" }).waitFor({ timeout: 20000 });
+      const enlarge = page.getByRole("button", { name: /Enlarge 4× \(1 MB download\)/ });
+      await enlarge.waitFor();
+      await enlarge.click();
+      await page.getByRole("progressbar", { name: "Enlarger download" }).waitFor();
+      await shot(page, "30-enlarger-download");
+      await page.getByText(/Enlarging · part \d+ of \d+|Getting ready to enlarge/).first().waitFor({ timeout: 30000 });
+      await page.getByText("Enlarged to 3072×3072").waitFor({ timeout: 60000 });
+      await page.getByText(/3072×3072 · enlarged/).waitFor();
+      await shot(page, "31-enlarged");
+      assert.equal(await page.getByRole("button", { name: /^Enlarge 4×$/ }).count(), 1, "the button no longer mentions a download");
+      const pics = path.join(home, "Pictures", "OwnGen");
+      const big = fs.readdirSync(pics).filter((f) => /-4x\.png$/.test(f));
+      assert.equal(big.length, 1);
+      const head = fs.readFileSync(path.join(pics, big[0])).subarray(16, 24);
+      assert.deepEqual([head.readUInt32BE(0), head.readUInt32BE(4)], [3072, 3072]);
+      assert.match(JSON.stringify(png.readText(fs.readFileSync(path.join(pics, big[0])))), /Test enlarger 4x/);
+      // History lists both, and the enlarged one says so
+      await page.getByRole("button", { name: /History/ }).click();
+      await page.getByRole("button", { name: /Open image: A lighthouse at dusk/ }).first().waitFor();
+      assert.equal(await page.getByRole("button", { name: /Open image: A lighthouse at dusk/ }).count(), 2);
+      await page.getByRole("button", { name: /Open image: A lighthouse at dusk/ }).first().click();
+      await page.getByRole("complementary", { name: "Image details" }).getByText("Test enlarger 4x").waitFor();
+      await page.getByRole("complementary", { name: "Image details" }).getByRole("button", { name: "Enlarge 4×" }).waitFor();
+      noProblems(problems);
+    } finally { files.close(); await app.close(); }
+  },
+
+  async "add-ons: the enlarger running out of memory is explained, and Generate still works"() {
+    const { app, page, problems } = await launch({ enlarger: true, env: { OWNGEN_FAKE_UPSCALE: "oom", OWNGEN_FAKE_STEP_DELAY: "0.01" } });
+    try {
+      await page.getByText("Ready").waitFor({ timeout: 20000 });
+      await page.locator("#prompt").fill("A tiny boat");
+      await page.getByRole("button", { name: "Generate" }).click();
+      await page.getByRole("img", { name: "A tiny boat" }).waitFor({ timeout: 20000 });
+      await page.getByRole("button", { name: /^Enlarge 4×$/ }).click();
+      await page.getByText(/GPU ran out of memory while enlarging/).waitFor({ timeout: 30000 });
+      await shot(page, "32-enlarge-oom");
+      assert.equal(await page.getByRole("button", { name: "Generate" }).isDisabled(), false, "Generate is usable after the failure");
+      noProblems(problems);
+    } finally { await app.close(); }
+  },
+
+  async "styles and starting picture: download a style, start from a picture, both reach the engine"() {
+    const files = await fileServer({ chunk: 150_000, everyMs: 30 });
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "og-home-"));
+    const pic = startingPicture(home);
+    const { app, page, problems } = await launch({ home, base: files.base, env: { OWNGEN_FAKE_STEP_DELAY: "0.02", OWNGEN_TEST_PICK: pic } });
+    try {
+      await page.getByText("Ready").waitFor({ timeout: 20000 });
+      // a style model is a download the first time it is chosen
+      const chip = page.getByRole("radio", { name: /Anime \(detailed\)/ });
+      await chip.waitFor();
+      assert.equal(await chip.getAttribute("aria-checked"), "false");
+      await chip.click();
+      await page.getByRole("progressbar", { name: "Style download" }).waitFor();
+      await page.getByText("Anime (detailed) style ready").waitFor({ timeout: 30000 });
+      assert.equal(await chip.getAttribute("aria-checked"), "true");
+      // choose a starting picture: its shape picks the size, and the safety note is shown
+      await page.getByText(/Don’t make pictures of real people without their permission/).waitFor();
+      await page.getByRole("button", { name: "Choose a picture…" }).click();
+      await page.getByText("my-photo.png").waitFor();
+      assert.equal(await page.getByRole("radio", { name: /640×896/ }).getAttribute("aria-checked"), "true", "portrait picture picks the portrait size");
+      const slider = page.getByRole("slider", { name: "How much to change" });
+      await slider.fill("0.5");
+      await page.locator("#prompt").fill("A girl reading under a tree");
+      await shot(page, "33-start-picture");
+      await page.getByRole("button", { name: "Generate" }).click();
+      await page.getByRole("img", { name: "A girl reading under a tree" }).waitFor({ timeout: 20000 });
+      // the result goes back into History with what it came from
+      await page.getByRole("button", { name: /History/ }).click();
+      await page.getByRole("button", { name: /Open image: A girl reading/ }).click();
+      const detail = page.getByRole("complementary", { name: "Image details" });
+      await detail.getByText("Anime (detailed)").waitFor();
+      await detail.getByText(/A starting picture · change 50%/).waitFor();
+      // the engine got the style model and a starting picture cut to the result's size
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Copy diagnostics" }).click();
+      await page.getByText("Diagnostics copied").waitFor();
+      const diag = await app.evaluate(async ({ clipboard }) => clipboard.readText());
+      assert.match(diag, /lora anime\.safetensors x1/);
+      assert.match(diag, /init image 640x896 strength 0\.5/);
+      assert.match(diag, /640x896 12 steps · style animelora · from a picture \(change 0\.5\)/);
+      assert.doesNotMatch(diag, /girl reading|my-photo/, "prompts and file names never appear in diagnostics");
+      await page.keyboard.press("Escape");
+      // remove the starting picture; a picture from History can be used instead
+      await page.getByRole("button", { name: /History/ }).click();
+      await page.getByRole("button", { name: /Open image: A girl reading/ }).click();
+      await detail.getByRole("button", { name: "Use as starting picture" }).click();
+      await page.getByText("From your history").waitFor();
+      await page.getByRole("button", { name: "Remove starting picture" }).click();
+      assert.equal(await page.getByRole("slider", { name: "How much to change" }).count(), 0);
+      noProblems(problems);
+    } finally { files.close(); await app.close(); }
+  },
+
+  async "starting picture: one the safety filter blocks is refused"() {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "og-home-"));
+    const { app, page, problems } = await launch({ home, env: { OWNGEN_TEST_PICK: startingPicture(home), OWNGEN_TEST_FLAG_SOURCE: "1" } });
+    try {
+      await page.getByText("Ready").waitFor({ timeout: 20000 });
+      await page.getByRole("button", { name: "Choose a picture…" }).click();
+      await page.getByText(/safety filter blocked this picture/).waitFor();
+      assert.equal(await page.getByRole("slider", { name: "How much to change" }).count(), 0, "no starting picture was set");
+      noProblems(problems);
+    } finally { await app.close(); }
   },
 
   async "first-run setup: a missing Visual C++ runtime is explained before downloading"() {

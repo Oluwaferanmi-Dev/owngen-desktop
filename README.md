@@ -39,6 +39,10 @@ the signed installer is not implemented yet.
   (`license-config.json` → `"required": false`).
 - Prompts and images never leave the PC. The only network use is setup downloads and the license check. The engine listens on 127.0.0.1 only, on a
   random port, and needs a random per-session key.
+- **Enlarge, styles, image to image (0.6.0):** *Enlarge 4×* makes a picture four times larger with Real-ESRGAN (67 MB, downloaded
+  the first time; run by the engine's `sd-cli` in tiles, so it fits small cards). *Anime (detailed)* is a style model (LoRA, 85 MB,
+  downloaded when first chosen). *Starting picture* (Create → image) redraws a picture of the user's own from a prompt. The starting
+  picture and the result both go through the content filter. See [docs/TESTING.md](docs/TESTING.md) §10 for what is and isn't tested.
 - **Video (Beta, 0.5.0):** text to video, 2 or 5 seconds at 16 fps, 832×480 or 480×832, on cards with 6 GB+ and PCs with 12 GB+ RAM.
   Optional pack of about 7.8 GB (Wan 2.2 TI2V 5B Q4_K_M, FastWan 3-step LoRA, UMT5-XXL Q4_K_M, TAEHV decoder), downloaded from
   Create → Video. The engine returns the frames as an MJPG AVI; OwnGen checks up to 7 frames with the content filter, then saves
