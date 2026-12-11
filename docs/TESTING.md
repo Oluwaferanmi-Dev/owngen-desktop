@@ -89,6 +89,17 @@ Video is switched off below 6 GB. To test whether it works anyway on a 4 GB lapt
    more than about 10 minutes is a useful result too: send the diagnostics either way.
 4. To switch it off again, delete `owngen-video.txt`. To free the space, Settings → **Remove video pack** first.
 
+## 9. License activation (when a build has it switched on)
+Test builds have activation switched off. Once the license service is live, a build with `"required": true` in
+`license-config.json` asks for the key first:
+1. Wrong key → "wasn't found"; a key with a typo in the format → "doesn't look like a license key".
+2. Real key → setup starts. Restart offline → OwnGen still works.
+3. Same key on a second PC → "already active on another PC". Settings → **Deactivate this PC** on the first, then activate
+   on the second → works.
+4. On the same PC, delete `%APPDATA%\OwnGen\license.json` (as after a reinstall) → OwnGen asks for the key again, and the
+   same key activates at once: the same PC never counts as a second one.
+5. A refunded test purchase stops working at the next online check (within a week, or at once after changing the clock).
+
 ## Testing a different model pack by hand (0.4.1+)
 
 OwnGen picks the pack from your GPU memory. To try a bigger one on a smaller card (for example Standard on a 4 GB card):
@@ -133,3 +144,5 @@ Only combinations that pass §1–§4 may be listed as "supported" on the websit
 - `npm test` — unit and integration tests, including the engine client against `tests/fixtures/fake-sd-server.cjs`.
 - `OWNGEN_SAFETY_MODEL=…/model_quantized.onnx npm test` — also runs the real content-filter model.
 - `tests/e2e.cjs` — the real Electron app with the fake engine (see its header).
+- `tests/license.test.cjs` — the license service (`license-server/src/index.js`, run under Node with a D1 stand-in and a
+  fake Gumroad from `tests/fixtures/license-harness.cjs`) and the app's license module.

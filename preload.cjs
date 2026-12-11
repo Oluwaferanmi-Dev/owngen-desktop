@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("owngen", {
   warmup: call("engine:warmup"),
   generate: call("gen:start"),
   cancelGeneration: call("gen:cancel"),
+  license: { activate: call("license:activate"), deactivate: call("license:deactivate") },
   video: { install: call("video:install"), cancel: call("video:cancel"), remove: call("video:remove"), generate: call("video:start") },
   history: {
     list: call("history:list"), image: call("history:image"), reveal: call("history:reveal"),
@@ -29,4 +30,5 @@ contextBridge.exposeInMainWorld("owngen", {
   onGeneration: subscribe("gen:event"),
   onEngine: subscribe("engine:status"),
   onVideoPack: subscribe("video:event"),
+  onLicense: subscribe("license:changed"),
 });

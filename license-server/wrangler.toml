@@ -1,0 +1,24 @@
+# OwnGen license service. See README.md before deploying.
+name = "owngen-license"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# The product ID from the license key block on the Gumroad product's Content tab. Empty = activation answers "not set up yet".
+GUMROAD_PRODUCT_ID = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "owngen-licenses"
+database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"
+
+# Per IP address: 20 license requests a minute (approximate, per Cloudflare location).
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "4201"
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
+# Secret, set with: npx wrangler@4 secret put LICENSE_SIGNING_KEY   (never put it in this file)

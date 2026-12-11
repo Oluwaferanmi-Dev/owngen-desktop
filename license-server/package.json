@@ -1,0 +1,6 @@
+{
+  "name": "owngen-license-server",
+  "private": true,
+  "type": "module",
+  "description": "OwnGen license service (Cloudflare Worker + D1). Not part of the desktop app package."
+}

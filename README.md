@@ -8,7 +8,8 @@ as an optional pack, **Wan 2.2 TI2V 5B + FastWan** (Apache 2.0) for video, in th
 **Status: pre-release (0.5.0).** Everything that can be tested without an NVIDIA GPU has automated tests, and the whole app was run
 end to end with the real engine, model and content filter on a CPU (Linux). **Not yet verified:** the Windows CUDA engine on a real
 card, speed and memory per tier, video on any GPU, the content-filter threshold on real images, and a clean Windows machine — see [docs/TESTING.md](docs/TESTING.md).
-Licensing/activation and the signed installer are not implemented yet.
+License activation is built (Gumroad key, one PC, works offline) but switched off until the license service is deployed;
+the signed installer is not implemented yet.
 
 ## What it does
 - First-run setup inside the app: GPU/driver/VRAM check and Visual C++ runtime check → disk-space check → image engine
@@ -32,7 +33,11 @@ Licensing/activation and the signed installer are not implemented yet.
   quantized ONNX, ~88 MB) before it is shown or saved. It fails closed. Threshold `safetyThreshold` (default 0.8) in `engine-manifest.json`.
 - History with thumbnails, reuse settings, save as, copy, show in folder, remove/delete. Images go to `Pictures\OwnGen` as PNG with
   the prompt, seed and steps in the file's text fields. History from 0.3 (SD 1.5 images, videos) still shows.
-- Prompts and images never leave the PC. The only network use is setup downloads. The engine listens on 127.0.0.1 only, on a
+- **License:** Gumroad key, one active PC per key. Activation sends the key and an anonymous device ID to OwnGen's license
+  service (`license-server/`, a Cloudflare Worker), which returns a signed pass the app checks offline; a weekly recheck when
+  online ends the license after a refund or a move. Settings → Deactivate this PC frees the key. Off in test builds
+  (`license-config.json` → `"required": false`).
+- Prompts and images never leave the PC. The only network use is setup downloads and the license check. The engine listens on 127.0.0.1 only, on a
   random port, and needs a random per-session key.
 - **Video (Beta, 0.5.0):** text to video, 2 or 5 seconds at 16 fps, 832×480 or 480×832, on cards with 6 GB+ and PCs with 12 GB+ RAM.
   Optional pack of about 7.8 GB (Wan 2.2 TI2V 5B Q4_K_M, FastWan 3-step LoRA, UMT5-XXL Q4_K_M, TAEHV decoder), downloaded from
@@ -59,4 +64,4 @@ CI also starts the packaged app on Windows with `OWNGEN_SELFTEST=encoder` to che
 
 ## Layout
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Troubleshooting: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
-Why this model and engine: [docs/NEW_ENGINE_PLAN.md](docs/NEW_ENGINE_PLAN.md). Third-party licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Why this model and engine: [docs/NEW_ENGINE_PLAN.md](docs/NEW_ENGINE_PLAN.md). Third-party licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

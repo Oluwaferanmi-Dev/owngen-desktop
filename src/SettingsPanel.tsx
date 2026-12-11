@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Button, ConfirmButton } from "./ui";
-import type { VideoInfo } from "./types";
+import type { LicenseInfo, VideoInfo } from "./types";
 import { Icon } from "./icons";
 
-export function SettingsPanel({ version, tierLabel, ready, video, onRepair, onRefresh, onClose }:
-  { version: string; tierLabel: string; ready: boolean; video: VideoInfo; onRepair: () => void; onRefresh: () => void; onClose: () => void }) {
+export function SettingsPanel({ version, tierLabel, ready, video, license, onRepair, onRefresh, onDeactivated, onClose }:
+  { version: string; tierLabel: string; ready: boolean; video: VideoInfo; license: LicenseInfo; onRepair: () => void; onRefresh: () => void;
+    onDeactivated: () => void; onClose: () => void }) {
   const [videoError, setVideoError] = useState("");
+  const [licenseError, setLicenseError] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -36,6 +38,16 @@ export function SettingsPanel({ version, tierLabel, ready, video, onRepair, onRe
         )}
         {videoError && <p className="small" role="alert">{videoError}</p>}
       </section>
+      {license.required && license.active && (
+        <section className="pop-section">
+          <div className="pop-label"><Icon name="lock" size={16} /> License</div>
+          <p className="small"><strong>Active on this PC</strong>{license.keyHint ? ` · key ending ${license.keyHint}` : ""}</p>
+          <p className="muted small">Moving to another PC? Deactivate here first, then enter the same key on the new PC.</p>
+          <ConfirmButton icon="lock" label="Deactivate this PC" confirmLabel="Deactivate — OwnGen stops working here until you activate again"
+            onConfirm={async () => { setLicenseError(""); const r = await api().license.deactivate(); if (r.ok) { onClose(); onDeactivated(); } else setLicenseError(r.message); }} />
+          {licenseError && <p className="small" role="alert">{licenseError}</p>}
+        </section>
+      )}
       <section className="pop-section actions stack">
         <Button icon="folder" onClick={() => void api().openFolder()}>Open images folder</Button>
         <Button icon="copy" onClick={async () => { await api().copyDiagnostics(); setCopied(true); }}>{copied ? "Diagnostics copied" : "Copy diagnostics"}</Button>

@@ -3,6 +3,7 @@ import { api, unwrap, errText } from "./api";
 import type { AppState, EngineStatus, Form, HistoryItem } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
 import { SetupView } from "./SetupView";
+import { ActivateView } from "./ActivateView";
 import { UnsupportedView } from "./UnsupportedView";
 import { StudioView } from "./StudioView";
 import { HistoryView } from "./HistoryView";
@@ -32,8 +33,10 @@ export function App() {
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => api().onEngine(setEngine), []);
+  useEffect(() => api().onLicense(() => { setSettingsOpen(false); setEngine(null); void refresh(); }), [refresh]);
 
-  const ready = !!state && state.hardware.ok && state.setup.ready && !repair;
+  const licensed = !!state && (!state.license.required || state.license.active);
+  const ready = !!state && state.hardware.ok && licensed && state.setup.ready && !repair;
   useEffect(() => { if (ready) void api().warmup(); }, [ready]);
 
   const updateForm = (f: Form) => {
@@ -57,7 +60,7 @@ export function App() {
       <span className="spacer" />
       <div className="settings-anchor">
         <button type="button" className="icon-btn" aria-label="Settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((o) => !o)}><Icon name="gear" /></button>
-        {settingsOpen && <SettingsPanel version={state.version} tierLabel={state.hardware.limits.tierLabel} ready={ready} video={state.video} onRefresh={refresh}
+        {settingsOpen && <SettingsPanel version={state.version} tierLabel={state.hardware.limits.tierLabel} ready={ready} video={state.video} license={state.license} onRefresh={refresh} onDeactivated={() => { setEngine(null); void refresh(); }}
           onRepair={() => { if (state.setup.ready) setRepair(true); }} onClose={() => setSettingsOpen(false)} />}
       </div>
       {state.hardware.gpu && (
@@ -72,6 +75,7 @@ export function App() {
 
   let body;
   if (!state.hardware.ok) body = <UnsupportedView hardware={state.hardware} onRecheck={refresh} />;
+  else if (!licensed) body = <ActivateView key={`${state.license.problem}`} license={state.license} onDone={refresh} />;
   else if (!state.setup.ready || repair) body = <SetupView state={state} repair={repair} onDone={() => { setRepair(false); setEngine(null); void refresh(); }} />;
   else body = (
     <>

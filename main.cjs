@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, nativeImage, Menu } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, nativeImage, Menu, net, safeStorage } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
@@ -16,6 +16,7 @@ const safetyLib = require("./lib/safety.cjs");
 const png = require("./lib/png.cjs");
 const avi = require("./lib/avi.cjs");
 const encoderLib = require("./lib/encoder.cjs");
+const { License } = require("./lib/license.cjs");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -25,7 +26,7 @@ let hw = null;            // last hardware assessment
 let setupAbort = null;
 let videoAbort = null;
 let generating = false;
-let history, settingsFile, engine, setup, safety, dataDir, encode;
+let history, settingsFile, engine, setup, safety, dataDir, encode, license, licenseReady;
 const FAKE = process.env.OWNGEN_FAKE_ENGINE === "1";
 // Same module, but every assessment honours the hidden test switches (owngen-pack.txt / OWNGEN_PACK,
 // owngen-video.txt / OWNGEN_VIDEO).
@@ -85,6 +86,7 @@ async function diagnostics() {
     `Visual C++ runtime ${hardware.missingRuntime().length ? `missing: ${hardware.missingRuntime().join(", ")}` : "OK"}`,
     `Setup ${JSON.stringify(setup.state(hwNow.limits.tier))}${legacy.length ? ` · old-version folders: ${legacy.join(", ")}` : ""}`,
     `Video ${JSON.stringify({ ...hwNow.video, ...setup.videoState() })}`,
+    `License ${license.diagnostics()}`,
     `Engine ${JSON.stringify(engine.info)} · busy ${engine.busy}`,
     `Engine last error ${JSON.stringify(engine.lastError)}`,
     "--- engine output (last lines) ---", engine.tail.split(/\r?\n/).filter((l) => l.trim() && !/\|\s*\d+\/\d+/.test(l)).slice(-25).join("\n"),
@@ -95,6 +97,24 @@ async function diagnostics() {
 }
 
 const err = (code, message) => Object.assign(new Error(message), { code });
+// Downloads and generation need an activated license (when this build requires one).
+const needLicense = () => { if (!license.allowed) throw err("not_activated", "Activate OwnGen first."); };
+
+// license-config.json ships with the app. Development runs (not the packaged app) may point at another one.
+function licenseConfig() {
+  const file = (!app.isPackaged && process.env.OWNGEN_LICENSE_CONFIG) || path.join(__dirname, "license-config.json");
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch (e) { log.warn(`license: cannot read ${path.basename(file)} (${e.message})`); return { required: true }; }
+}
+
+// Rechecks the license when it is due (about weekly, only when online). If this PC lost it, the window shows
+// the activation screen again; a running image or download is allowed to finish.
+async function checkLicense() {
+  await licenseReady;
+  if (!(await license.recheck())) return;
+  if (!generating && !setup.isRunning()) await engine.stop().catch(() => {});   // frees the GPU; a running image may finish
+  send("license:changed", license.view());
+}
 
 async function ensureEngineConfigured() {
   hw = hw || (await hardware.probe());
@@ -109,17 +129,30 @@ function videoInfo() {
 
 function registerIpc() {
   handle("state:get", async () => {
+    await licenseReady;
     hw = hw || (await hardware.probe());
     return {
       version: app.getVersion(), hardware: hw, setup: setup.state(hw.limits.tier),
       presets: { quality: params.QUALITY, sizes: params.SIZES, styles: params.STYLES, defaults: { ...params.DEFAULTS, ...params.VIDEO_DEFAULTS, mode: "image" },
         steps: { min: params.STEPS_MIN, max: params.STEPS_MAX }, video: { sizes: params.VIDEO_SIZES, lengths: params.VIDEO_LENGTHS, fps: params.VIDEO_FPS } },
-      video: videoInfo(), settings: getSettings(), outputDir: outputDir(), root: paths.root,
+      video: videoInfo(), license: license.view(), settings: getSettings(), outputDir: outputDir(), root: paths.root,
     };
+  });
+
+  handle("license:activate", async (key) => {
+    await licenseReady;
+    return license.activate(key);
+  });
+  handle("license:deactivate", async () => {
+    if (generating || setup.isRunning() || setup.isVideoRunning()) throw err("busy", "Wait until OwnGen is not busy, then deactivate.");
+    const view = await license.deactivate();
+    await engine.stop();
+    return view;
   });
   handle("hardware:refresh", async () => { hw = await hardware.probe(); return hw; });
 
   handle("setup:start", async (opts) => {
+    needLicense();
     if (setup.isRunning()) return;
     if (generating) throw err("busy", "Wait for the current image to finish.");
     if (setup.isVideoRunning()) throw err("busy", "Wait for the video pack download to finish.");
@@ -133,7 +166,7 @@ function registerIpc() {
 
   handle("engine:warmup", async () => {
     hw = hw || (await hardware.probe());
-    if (!setup.state(hw.limits.tier).ready || generating || setup.isRunning()) return;
+    if (!license.allowed || !setup.state(hw.limits.tier).ready || generating || setup.isRunning()) return;
     send("engine:status", { status: "loading" });
     try {
       await ensureEngineConfigured();
@@ -147,6 +180,7 @@ function registerIpc() {
   });
 
   handle("gen:start", async (input) => {
+    needLicense();
     if (generating) throw err("busy", "An image is already being generated.");
     if (setup.isRunning()) throw err("busy", "Setup is still running.");
     hw = hw || (await hardware.probe());
@@ -181,6 +215,7 @@ function registerIpc() {
 
   // Video pack: an optional download, started from Create → Video.
   handle("video:install", async () => {
+    needLicense();
     if (setup.isVideoRunning()) return;
     if (setup.isRunning()) throw err("busy", "Wait for setup to finish.");
     hw = hw || (await hardware.probe());
@@ -203,6 +238,7 @@ function registerIpc() {
 
   // Makes one clip: engine (AVI of JPEG frames) → content filter on sampled frames → MP4 → History.
   handle("video:start", async (input) => {
+    needLicense();
     if (generating) throw err("busy", "Something is already being generated.");
     if (setup.isRunning() || setup.isVideoRunning()) throw err("busy", "Wait for the download to finish.");
     hw = hw || (await hardware.probe());
@@ -297,6 +333,7 @@ function registerIpc() {
   // Only fixed, known links can be opened; the renderer never supplies a URL.
   const LINKS = { modelLicense: "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
     videoModelLicense: "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+    gumroadLibrary: "https://gumroad.com/library",
     // Microsoft's permanent link to the latest Visual C++ Redistributable for x64.
     vcRedist: "https://aka.ms/vs/17/release/vc_redist.x64.exe" };
   handle("link:open", async (key) => { if (LINKS[key]) await shell.openExternal(LINKS[key]); });
@@ -332,12 +369,22 @@ app.whenReady().then(() => {
     : new Engine({ exe: paths.server, cwd: path.dirname(paths.server), log, keyDir });
   safety = FAKE ? safetyLib.createFake() : safetyLib.create({ modelPath: setup.safetyModel(), threshold: setup.safetyThreshold(), log });
   encode = encoderLib.create({ BrowserWindow, ipcMain, dir: __dirname, log });
+  license = new License({
+    config: licenseConfig(), file: path.join(data, "license.json"), deviceFile: path.join(data, "device-id"),
+    fetch: (url, opts) => net.fetch(url, opts), log, appVersion: app.getVersion(),
+    protect: { available: safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t).toString("base64"),
+      decrypt: (b) => safeStorage.decryptString(Buffer.from(b, "base64")) },
+    deviceOverride: (!app.isPackaged && process.env.OWNGEN_DEVICE_ID) || null,
+  });
+  licenseReady = license.load().then((v) => log.info(`license: ${license.diagnostics()}`), (e) => log.warn(`license: could not load (${e.message})`));
   if (process.env.OWNGEN_SELFTEST === "encoder" && process.env.OWNGEN_SELFTEST_OUT) {
     require("./lib/selftest.cjs").run({ app, BrowserWindow, nativeImage, encode, out: process.env.OWNGEN_SELFTEST_OUT });
     return;
   }
   registerIpc();
   createWindow();
+  setTimeout(() => void checkLicense(), (!app.isPackaged && Number(process.env.OWNGEN_LICENSE_CHECK_DELAY_MS)) || 15000);
+  setInterval(() => void checkLicense(), 6 * 3600 * 1000).unref();
 });
 
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });

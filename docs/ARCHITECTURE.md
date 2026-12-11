@@ -18,8 +18,11 @@ OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server
  │  ├ mp4.cjs       writes H.264 samples into an MP4 (faststart); shared with the encoder page
  │  ├ encoder.cjs   hidden window that encodes frames to H.264 with WebCodecs (encoder.html + encoder.js from src/encoder.ts)
  │  ├ selftest.cjs  OWNGEN_SELFTEST=encoder: encode and play back a test clip, then exit (used by CI on Windows)
+ │  ├ license.cjs   license activation: device ID, signed pass checked offline, weekly recheck, deactivate
  ├ preload.cjs  narrow typed API (contextIsolation, sandbox, strict CSP)
  ├ engine-manifest.json  pinned engine archives, model files (URL, size, SHA-256) and tiers
+ ├ license-config.json   license service URL, its public key(s), and whether this build requires activation
+ ├ license-server/       the license service (Cloudflare Worker + D1); not packaged with the app
  └ src/*.tsx → studio.js  React UI: Setup, Unsupported, Studio (Create), History
 ```
 
@@ -55,6 +58,18 @@ OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server
   The clip comes back as an MJPG AVI; up to 7 evenly spaced frames go through the content filter (any hit blocks the clip),
   then a hidden window encodes H.264 (Constrained Baseline, hardware first, else software) and `mp4.cjs` writes the MP4 to
   `Pictures\OwnGen`. The middle frame is kept as the history poster.
+- **Licensing:** Gumroad sells OwnGen and issues the key; one key = one active PC. The app sends the key and a device ID
+  (SHA-256 of Windows' MachineGuid with an OwnGen prefix, or a random ID if that can't be read) to the license service
+  (`license-server/`), which checks the key with Gumroad, binds it to that device in D1 and returns a pass signed with
+  Ed25519. The app checks the pass offline at every start against `publicKeys` in `license-config.json`, so it works
+  without internet after activation. When online it rechecks every 7 days (and retries 6 h after a failed try): a refund,
+  dispute, disabled key or a move to another PC ends the license on this PC; being offline or the service being down never
+  does. Settings → **Deactivate this PC** frees the key (needs internet); support frees it when the old PC is gone
+  (`license-server/README.md`). The key is stored with Electron `safeStorage` (DPAPI) and never logged; a data folder copied
+  to another PC does not carry the license. Until activated, the main process refuses setup, downloads and generation
+  (`not_activated`), not only the UI. `"required": false` (test builds, and the repository until the service is live) turns
+  all of this off. Development runs (not the packaged app) can use `OWNGEN_LICENSE_CONFIG`, `OWNGEN_DEVICE_ID` and
+  `OWNGEN_LICENSE_CHECK_DELAY_MS`; the packaged app ignores them.
 - **Privacy:** the log never contains prompts (sd-server runs without `-v`; its output is logged without progress bars).
 
 ## sd-server API used (native, `/sdcpp/v1`)
@@ -79,5 +94,5 @@ output during the current image only.
 `OWNGEN_FAKE_ENGINE=1` swaps in `tests/fixtures/fake-sd-server.cjs` (same API) and a fake filter, for the automated tests.
 
 ## Not built yet
-Licensing/activation, signed installer + uninstaller, auto-update, app icon in the .exe, code signing,
+License service deployment (code ready, see license-server/README.md), signed installer + uninstaller, auto-update, app icon in the .exe, code signing,
 a user choice of a smaller pack (to save data), cleanup of 0.3's `runtime/`, `model/`, `video/` folders (diagnostics lists them).

@@ -6,3 +6,7 @@ encoder.js
 *.zip
 __pycache__/
 .owngen-test/
+# licence service: local secrets and wrangler state
+license-server/.dev.vars
+license-server/.wrangler/
+*signing*.json

@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 
 const { makeZip } = require("./helpers/zip.cjs");
 const png = require("../lib/png.cjs");
+const licenseHarness = require("./fixtures/license-harness.cjs");
 
 const ELECTRON = process.env.ELECTRON;
 const SHOTS = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), "og-shots-"));
@@ -275,6 +276,77 @@ const scenarios = {
     await page.getByText(/not downloaded/).waitFor();
     assert.equal(fs.existsSync(path.join(root, "models", "video", "wan.gguf")), false);
     await app.close();
+  },
+
+  async "license: activate on one PC, move the key to another, work offline, a refund ends it"() {
+    const KEY = "1A2B3C4D-5E6F7A8B-9C0D1E2F-3A4B5C6D";
+    const lic = await licenseHarness.start({ keys: { [KEY]: {} } });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "og-lic-"));
+    const config = (name, extra) => { const f = path.join(dir, name); fs.writeFileSync(f, JSON.stringify({ required: true, server: lic.url, publicKeys: lic.publicKeys, recheckDays: 7, ...extra })); return f; };
+    const online = config("online.json"), offline = config("offline.json", { server: "http://127.0.0.1:9" }), due = config("due.json", { recheckDays: 0 });
+    const pc = (device, file = online, more = {}) => ({ env: { OWNGEN_LICENSE_CONFIG: file, OWNGEN_DEVICE_ID: device, OWNGEN_LICENSE_CHECK_DELAY_MS: "300" }, ...more });
+    try {
+      // PC A: installed, not activated → the activation screen comes first, nothing else.
+      const a = await launch(pc("pc-a"));
+      await a.page.getByRole("heading", { name: "Activate OwnGen" }).waitFor();
+      assert.equal(await a.page.getByRole("button", { name: "Generate" }).count(), 0);
+      assert.equal(await a.page.getByRole("button", { name: "Activate" }).isDisabled(), true);
+      // Not only hidden: the app refuses downloads and generation until it is activated.
+      for (const call of ["startSetup", "generate"]) {
+        const r = await a.page.evaluate((c) => window.owngen[c]({ prompt: "x", quality: "quick", size: "square", style: "none", seed: 1 }), call);
+        assert.equal(r.code, "not_activated", call);
+      }
+      assert.equal((await a.page.evaluate(() => window.owngen.video.install())).code, "not_activated");
+      await a.page.getByLabel("License key").fill("1234");
+      await a.page.getByRole("button", { name: "Activate" }).click();
+      await a.page.getByText(/doesn’t look like a license key/).waitFor();
+      await a.page.getByLabel("License key").fill("FFFFFFFF-FFFFFFFF-FFFFFFFF-FFFFFFFF");
+      await a.page.getByRole("button", { name: "Activate" }).click();
+      await a.page.getByText(/wasn’t found/).waitFor();
+      await a.page.getByLabel("License key").fill(KEY.toLowerCase());
+      await shot(a.page, "30-activate");
+      await a.page.getByRole("button", { name: "Activate" }).click();
+      await a.page.getByText("Ready").waitFor({ timeout: 20000 });
+      noProblems(a.problems);
+
+      // PC B: the key is in use on A.
+      const b = await launch(pc("pc-b"));
+      await b.page.getByLabel("License key").fill(KEY);
+      await b.page.getByRole("button", { name: "Activate" }).click();
+      await b.page.getByText(/already active on another PC/).waitFor();
+      await shot(b.page, "31-activate-in-use");
+
+      // A: Settings → Deactivate this PC → back to the activation screen. B can now activate.
+      await a.page.getByRole("button", { name: "Settings" }).click();
+      await a.page.getByText(`key ending ${KEY.slice(-4)}`).waitFor();
+      await shot(a.page, "32-settings-license");
+      await a.page.getByRole("button", { name: "Deactivate this PC" }).click();
+      await a.page.getByRole("button", { name: /Deactivate — OwnGen stops working here/ }).click();
+      await a.page.getByRole("heading", { name: "Activate OwnGen" }).waitFor();
+      assert.equal(await a.page.locator(".gpu-chip").getByText("Ready").count(), 0, "the engine is stopped");
+      assert.equal(fs.readFileSync(path.join(a.home, "data", "license.json"), "utf8").includes(KEY), false);
+      await a.app.close();
+      await b.page.getByRole("button", { name: "Activate" }).click();
+      await b.page.getByText("Ready").waitFor({ timeout: 20000 });
+      await b.app.close();
+
+      // B again with the license service unreachable: still works.
+      const b2 = await launch(pc("pc-b", offline, { home: b.home, root: b.root }));
+      await b2.page.getByText("Ready").waitFor({ timeout: 20000 });
+      await b2.page.waitForTimeout(800);
+      assert.equal(await b2.page.getByRole("heading", { name: "Activate OwnGen" }).count(), 0, "offline rechecks change nothing");
+      await b2.app.close();
+
+      // The purchase is refunded: the next recheck ends the license on B.
+      lic.setKey(KEY, { refunded: true });
+      const b3 = await launch(pc("pc-b", due, { home: b.home, root: b.root }));
+      await b3.page.getByRole("heading", { name: "Activate OwnGen" }).waitFor({ timeout: 20000 });
+      await b3.page.getByText(/refunded or disputed/).waitFor();
+      assert.equal(await b3.page.locator(".gpu-chip").getByText("Ready").count(), 0, "the engine is stopped");
+      await shot(b3.page, "33-activate-refunded");
+      noProblems(b3.problems);
+      await b3.app.close();
+    } finally { await lic.close(); }
   },
 
   async "studio: 8 GB GPU gets full sizes and the Plus pack"() {

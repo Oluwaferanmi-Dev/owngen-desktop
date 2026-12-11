@@ -201,3 +201,8 @@ input[role=switch]:checked{background:var(--mint)}input[role=switch]:checked::af
   .topbar{gap:10px;padding:0 12px}.gpu-chip small{display:none}.logo{height:22px}
   .tabs button{padding:0 10px}
 }
+/* Activation */
+.activate form{margin:18px 0 10px}
+.activate .key-input{font:500 15px/1.5 var(--mono);letter-spacing:.04em}
+.activate .notice{margin-top:12px}
+.activate .row{margin-top:16px}

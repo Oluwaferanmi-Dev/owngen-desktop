@@ -28,9 +28,14 @@ export type VideoInfo = {
   totalBytes: number; downloadBytes: number; model: string | null;
 };
 export type Settings = { form?: Partial<Form> };
+export type LicenseProblem = "revoked" | "moved" | "copied" | "reactivate" | "invalid_key";
+export type LicenseInfo = {
+  required: boolean; configured: boolean; active: boolean; keyHint: string | null; savedKey: string | null;
+  activatedAt: number | null; checkedAt: number | null; problem: LicenseProblem | null; message: string | null;
+};
 export type SetupState = { engine: boolean; model: boolean; ready: boolean; tier: Tier; downloadBytes: { engine: number; model: number } };
 export type AppState = {
-  version: string; hardware: Hardware; setup: SetupState; presets: Presets; video: VideoInfo;
+  version: string; hardware: Hardware; setup: SetupState; presets: Presets; video: VideoInfo; license: LicenseInfo;
   settings: Settings; outputDir: string; root: string;
 };
 // Items from OwnGen 0.3 and older may be videos, or carry a negative prompt and guidance.
@@ -67,6 +72,7 @@ export interface OwnGenApi {
   warmup(): Promise<Env<void>>;
   generate(form: Form): Promise<Env<{ item: HistoryItem; src: string }>>;
   cancelGeneration(): Promise<Env<void>>;
+  license: { activate(key: string): Promise<Env<LicenseInfo>>; deactivate(): Promise<Env<LicenseInfo>> };
   video: {
     install(): Promise<Env<void>>; cancel(): Promise<Env<void>>; remove(): Promise<Env<VideoInfo>>;
     generate(form: Form): Promise<Env<{ item: HistoryItem; src: string }>>;
@@ -79,11 +85,12 @@ export interface OwnGenApi {
   };
   openFolder(): Promise<Env<void>>;
   setSettings(patch: object): Promise<Env<void>>;
-  openLink(key: "modelLicense" | "videoModelLicense" | "vcRedist"): Promise<Env<void>>;
+  openLink(key: "modelLicense" | "videoModelLicense" | "vcRedist" | "gumroadLibrary"): Promise<Env<void>>;
   copyDiagnostics(): Promise<Env<number>>;
   onSetup(fn: (e: SetupEvent) => void): () => void;
   onGeneration(fn: (e: GenEvent) => void): () => void;
   onEngine(fn: (e: EngineStatus) => void): () => void;
   onVideoPack(fn: (e: VideoPackEvent) => void): () => void;
+  onLicense(fn: (e: LicenseInfo) => void): () => void;
 }
 declare global { interface Window { owngen: OwnGenApi } }

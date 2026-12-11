@@ -32,7 +32,7 @@ jobs:
           for f in OwnGen.exe resources/app/main.cjs resources/app/studio.js resources/app/engine-manifest.json \
                    resources/app/lib/engine.cjs resources/app/lib/setup.cjs resources/app/lib/safety.cjs \
                    resources/app/encoder.html resources/app/encoder.js resources/app/encoder-preload.cjs \
-                   resources/app/lib/avi.cjs resources/app/lib/mp4.cjs resources/app/lib/encoder.cjs resources/app/lib/selftest.cjs \
+                   resources/app/lib/avi.cjs resources/app/lib/mp4.cjs resources/app/lib/encoder.cjs resources/app/lib/selftest.cjs resources/app/lib/license.cjs resources/app/license-config.json \
                    resources/app/node_modules/onnxruntime-node/dist/index.js \
                    resources/app/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node \
                    resources/app/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll \
@@ -44,7 +44,7 @@ jobs:
       - name: Check the packaged app loads its modules
         run: |
           cd out/resources/app
-          node -e 'for (const m of ["./lib/engine.cjs","./lib/setup.cjs","./lib/safety.cjs","./lib/unzip.cjs","./lib/png.cjs","./lib/params.cjs","./lib/avi.cjs","./lib/mp4.cjs","./lib/encoder.cjs"]) require(m); const ort = require.resolve("onnxruntime-node"); console.log("ok", ort)'
+          node -e 'for (const m of ["./lib/engine.cjs","./lib/setup.cjs","./lib/safety.cjs","./lib/unzip.cjs","./lib/png.cjs","./lib/params.cjs","./lib/avi.cjs","./lib/mp4.cjs","./lib/encoder.cjs","./lib/license.cjs"]) require(m); const ort = require.resolve("onnxruntime-node"); console.log("ok", ort)'
       - uses: actions/upload-artifact@v4
         with:
           name: OwnGen-Windows-x64

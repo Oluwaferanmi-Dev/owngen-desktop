@@ -15,7 +15,7 @@ unzip -qo "cache/$asset" -d out
 mv out/electron.exe out/OwnGen.exe
 rm -f out/resources/default_app.asar
 app=out/resources/app
-cp main.cjs preload.cjs package.json index.html studio.css studio.js engine-manifest.json encoder.html encoder.js encoder-preload.cjs "$app/"
+cp main.cjs preload.cjs package.json index.html studio.css studio.js engine-manifest.json license-config.json encoder.html encoder.js encoder-preload.cjs "$app/"
 cp -r lib assets "$app/"
 cp -r docs/user/. out/
 cp THIRD_PARTY_NOTICES.md out/
