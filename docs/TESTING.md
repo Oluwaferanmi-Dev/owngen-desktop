@@ -1,4 +1,4 @@
-# Hardware & clean-machine test plan (0.4.1, new engine)
+# Hardware & clean-machine test plan (0.4.2, new engine)
 
 Automated tests cover everything that does not need an NVIDIA GPU or Windows (`npm test`, `tests/e2e.cjs`), and the app has been
 run end to end on Linux with the real stable-diffusion.cpp server (CPU build), the real Z-Image-Turbo Lite files and the real
@@ -28,7 +28,7 @@ Record results in the table at the end. Report failures with **Copy diagnostics*
 10. Settings → **Repair setup** → re-checks everything (takes a minute: it hashes the model files) → back to Create.
 
 ## 3. Generation (the big unknowns)
-1. First image: "a red fox in snow", Photo, Balanced, default size → image appears. Record: time to first image (includes
+1. First image: "a red fox in snow", Photo, default quality (Detailed on 4 GB cards, Balanced on bigger ones), default size → image appears. Record: time to first image (includes
    "Loading the model"), time for the next images, errors.
 2. Task Manager → Performance → GPU: peak *Dedicated GPU memory*; Memory: peak RAM used by `sd-server.exe`. On 4 GB it must not fail.
 3. Every size × Quick / Balanced / Detailed. Record time per image. 4 GB cards only offer 768×768, 640×896, 1024×576.
@@ -83,6 +83,18 @@ Picture sizes always follow the real GPU memory, so a 4 GB card keeps the smalle
 - Sampling should scale with the number of steps. A run several times slower than the others, with decode slow too, points to video memory running short or the laptop being throttled.
 - "GPU memory in use ... before" is everything on the card (browser, game launcher, etc.) at the moment you pressed Generate, before OwnGen loaded anything for that picture.
 - A `?` means the number could not be read.
+
+- The section reads the whole log, so start-ups between pictures no longer push older pictures out (0.4.2).
+
+## Results so far
+**RTX 3050 Laptop, 4 GB, driver 610.91, 15.7 GB RAM, Lite pack, 768×768 (tester, 0.4.1, 10 Dec 2026).** Tested on the real card:
+- Drawing takes about 2.4 s per step, plus about 3.6 s to finish the picture. A new prompt adds 2–7 s to read it (the first one after start also loads the model).
+  Quick 17.3 s, Balanced 22.8 s, Detailed 32.6 s.
+- Same fox prompt and seed: an extra tail at 5 and 8 steps, a clean body at 12. One seed only, so a hint, not proof. Because of it,
+  the Lite pack starts on **Detailed** from 0.4.2 (`DEFAULT_QUALITY` in `lib/params.cjs`). Other packs start on Balanced until a bigger card is tested.
+- Poster text ("GRAND OPENING") spelled correctly; a portrait with a coffee cup had a natural face and hand.
+- An evening session ran drawing 1.4–2× slower (3.4–4.7 s per step) while finishing stayed at 3.7 s. Cause not known yet (battery or power mode, or
+  other programs using memory, are guesses). Other apps used 0.4–0.7 GB of video memory throughout.
 
 ## Results template
 | Machine | GPU / VRAM / driver | RAM | Windows | Pack | Setup time | 1st image | Later image (size, quality) | Peak VRAM | Peak RAM (sd-server) | Notes |

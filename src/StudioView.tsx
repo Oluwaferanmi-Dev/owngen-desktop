@@ -109,14 +109,16 @@ export function StudioView({ state, form, setForm, engine, onGenerated, onRepair
             <summary><Icon name="sliders" size={16} /> Advanced</summary>
             <label className="range"><span>Steps <b>{form.steps}</b></span>
               <input type="range" min={STEP_SLIDER.min} max={STEP_SLIDER.max} value={form.steps} disabled={busy} onChange={(e) => set({ steps: +e.target.value, quality: "custom" })} /></label>
-            <p className="hint">This model is tuned for about 8 steps. More steps add a little detail and take longer.</p>
+            <p className="hint">{limits.tier === "low"
+              ? "On the Lite pack, about 12 steps get bodies and hands right more often. Fewer steps are faster."
+              : "This model is tuned for about 8 steps. More steps add a little detail and take longer."}</p>
             <label className="field-label" htmlFor="seed">Seed</label>
             <div className="seed">
               <input id="seed" inputMode="numeric" placeholder="Random each time" value={form.seed ?? ""} disabled={busy}
                 onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 10); set({ seed: v === "" ? null : Math.min(+v, 4294967295) }); }} />
               <Button icon="dice" aria-label="Use a random seed" title="Use a random seed" disabled={busy || form.seed === null} onClick={() => set({ seed: null })} />
             </div>
-            <Button variant="ghost" icon="refresh" disabled={busy} onClick={() => set({ quality: "balanced", steps: presets.quality.balanced.steps, seed: null })}>Reset advanced</Button>
+            <Button variant="ghost" icon="refresh" disabled={busy} onClick={() => { const q = presets.quality[limits.defaultQuality] ? limits.defaultQuality : "balanced"; set({ quality: q, steps: presets.quality[q].steps, seed: null }); }}>Reset advanced</Button>
           </details>
         </div>
         <div className="controls-foot">

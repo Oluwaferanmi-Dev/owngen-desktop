@@ -25,6 +25,13 @@ test("rejects empty and oversized prompts", () => {
   assert.throws(() => p.build({ ...base, prompt: "   " }, std), p.ParamError);
   assert.throws(() => p.build({ ...base, prompt: "x".repeat(1501) }, std), p.ParamError);
 });
+test("the Lite pack starts on Detailed; the other packs start on Balanced", () => {
+  assert.equal(low.defaultQuality, "detailed");
+  for (const l of [mid, std, high]) assert.equal(l.defaultQuality, "balanced");
+  assert.equal(p.limitsFor(4096, 16 * GB, "standard").defaultQuality, "balanced", "follows the pack, not the card");
+  assert.equal(p.limitsFor(12288, 32 * GB, "low").defaultQuality, "detailed");
+  for (const l of [low, mid, std, high]) assert.ok(l.defaultQuality in p.QUALITY);
+});
 test("4 GB cards get the smaller sizes; bigger cards get the full sizes", () => {
   assert.deepEqual(low.sizes, ["square-s", "portrait-s", "wide-s"]);
   assert.equal(low.defaultSize, "square-s");

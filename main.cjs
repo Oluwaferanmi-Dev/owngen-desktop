@@ -52,8 +52,9 @@ async function makeThumb(src, dest) {
 }
 
 // One line per finished image, kept in the log: stage timings and GPU memory use.
+// Reads the whole log (and the previous one): engine start-ups write many lines between images.
 function recentImages() {
-  return log.tail(2000).split("\n").filter((l) => / INFO image: /.test(l)).slice(-12).map((l) => l.replace(" INFO image: ", " ")).join("\n");
+  return log.all().split("\n").filter((l) => / INFO image: /.test(l)).slice(-12).map((l) => l.replace(" INFO image: ", " ")).join("\n");
 }
 
 function getSettings() { return store.read(settingsFile, {}); }

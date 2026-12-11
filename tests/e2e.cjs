@@ -92,6 +92,9 @@ const scenarios = {
     assert.equal(await page.getByRole("button", { name: "Generate" }).isDisabled(), true, "disabled without a prompt");
     await page.getByText("Ready").waitFor({ timeout: 20000 });
     await shot(page, "01-studio-empty");
+    // 4 GB GPU (Lite pack): starts on Detailed
+    assert.equal(await page.getByRole("radio", { name: "Detailed" }).getAttribute("aria-checked"), "true");
+    await page.getByText(/^12 steps/).waitFor();
     // 4 GB GPU: only the smaller sizes are offered
     assert.equal(await page.getByRole("radio", { name: /1024×1024/ }).count(), 0);
     assert.equal(await page.getByRole("radio", { name: /768×768/ }).getAttribute("aria-checked"), "true");
@@ -160,6 +163,7 @@ const scenarios = {
     const { app, page, problems } = await launch({ gpus: GPU(8192), tier: "standard" });
     await page.locator("#prompt").waitFor();
     for (const s of ["1024×1024", "832×1216", "1216×832", "1344×768"]) assert.equal(await page.getByRole("radio", { name: new RegExp(s) }).count(), 1, s);
+    assert.equal(await page.getByRole("radio", { name: "Balanced" }).getAttribute("aria-checked"), "true", "bigger packs start on Balanced");
     await page.locator("#prompt").fill("A wide mountain landscape");
     await page.getByRole("radio", { name: /1344×768/ }).click();
     await page.getByRole("button", { name: "Generate" }).click();
@@ -308,7 +312,7 @@ const scenarios = {
     await page.getByRole("button", { name: "Copy diagnostics" }).click();
     await page.getByText("Diagnostics copied").waitFor();
     const diag = await app.evaluate(async ({ clipboard }) => clipboard.readText());
-    assert.match(diag, /--- recent images \(newest last\) ---\n.*768x768 8 steps · pack Lite · total [\d.]+s \(prompt \?, sampling 31\.32s, decode 3\.64s\) · GPU memory in use 1234 MiB before, 1234 MiB after/);
+    assert.match(diag, /--- recent images \(newest last\) ---\n.*768x768 12 steps · pack Lite · total [\d.]+s \(prompt \?, sampling 31\.32s, decode 3\.64s\) · GPU memory in use 1234 MiB before, 1234 MiB after/);
     assert.doesNotMatch(diag, /A red fox/, "prompts never appear in diagnostics");
     await app.close();
   },

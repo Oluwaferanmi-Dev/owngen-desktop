@@ -26,7 +26,7 @@ export function App() {
     try {
       const s = await unwrap(api().getState());
       setState(s);
-      setForm((f) => f ?? sanitize({ ...s.presets.defaults, ...(s.settings.form || {}) }, s));
+      setForm((f) => f ?? sanitize({ ...startForm(s), ...(s.settings.form || {}) }, s));
       setLoadError("");
     } catch (e) { setLoadError(errText(e)); }
   }, []);
@@ -92,10 +92,16 @@ export function App() {
   return <div className="app">{header}<div className="body">{body}</div></div>;
 }
 
+// The starting form: the shared defaults with this GPU's starting quality.
+function startForm(s: AppState): Form {
+  const quality = s.hardware.limits.defaultQuality;
+  return s.presets.quality[quality] ? { ...s.presets.defaults, quality, steps: s.presets.quality[quality].steps } : s.presets.defaults;
+}
+
 // Saved settings may predate a preset, come from the old engine, or from a more capable GPU.
 function sanitize(f: Form, s: AppState): Form {
   const { presets, hardware } = s;
-  const d = presets.defaults;
+  const d = startForm(s);
   const quality = f.quality === "custom" || presets.quality[f.quality] ? f.quality : d.quality;
   const steps = Number.isInteger(f.steps) && f.steps >= presets.steps.min && f.steps <= presets.steps.max ? f.steps : d.steps;
   return {

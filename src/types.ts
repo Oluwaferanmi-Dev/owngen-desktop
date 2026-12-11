@@ -1,6 +1,6 @@
 export type Gpu = { name: string; vramMb: number; driver: string; capability: number | null };
 export type Tier = "low" | "medium" | "standard" | "high";
-export type Limits = { tier: Tier; tierLabel: string; sizes: string[]; defaultSize: string };
+export type Limits = { tier: Tier; tierLabel: string; sizes: string[]; defaultSize: string; defaultQuality: string };
 export type Hardware = {
   ok: boolean; status: string; title: string; detail: string;
   gpu: Gpu | null; warnings: string[]; limits: Limits; ramBytes: number;
