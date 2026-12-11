@@ -96,6 +96,22 @@ not checked against the original FastWan pipeline. Options: (a) drop the first f
 match of the picture (cheap, recommended to try first); (b) use the base Wan 2.2 5B (20 steps with CFG, roughly 13×
 slower) for picture mode only. Decide after the GPU tests.
 
+## 4b. In-app run (0.5.0, same CPU-only machine, 11 Dec 2026)
+
+The real app (Electron, fake 8 GB GPU so video is offered) with the real engine, the real video pack files and the real
+content filter: Create → Video, "a red fox trotting through snow, photograph", Photo, Landscape, 2 sec, seed 42.
+**Tested** (CPU only).
+
+| Run | Total | Prompt (incl. loading the text encoder) | Drawing, 3 steps (incl. loading the video model) | Decode | MP4 encode | Result |
+|---|---|---|---|---|---|---|
+| 1st, files read from disk | 488 s | 112 s (load 103 s) | 338 s (load 93 s) | 28 s | 166 ms (software) | Fox trotting through snow, as in the proof run |
+| 2nd, files in the OS cache | 289 s | 10 s | 245 s | 28 s | 145 ms (software) | Same clip (PSNR 48 dB against the 1st run) |
+
+Both MP4s: H.264 Constrained Baseline, 832×480, 16 fps, 33 frames, 2.06 s, about 660 KB; they play in the app and decode
+cleanly with ffmpeg. The content filter checked 7 frames in 2–3 s. Loading reads about 7 GB, so on a PC the first clip
+after starting OwnGen depends heavily on disk speed (an NVMe SSD reads it in a few seconds, a hard disk in a minute or more; this machine read at about 80 MB/s).
+Windows CI (`encoder-check`, no GPU) also encoded and played back a test clip with the software encoder.
+
 ## 5. Open questions (need real hardware or a decision)
 
 1. **Minimum card.** Owner decision: 6 GB and up. Nobody on the test team has a 6 GB card yet; the engine's
