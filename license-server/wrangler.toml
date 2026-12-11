@@ -11,7 +11,7 @@ GUMROAD_PRODUCT_ID = ""
 [[d1_databases]]
 binding = "DB"
 database_name = "owngen-licenses"
-database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"
+database_id = "bcbfdf34-e06b-43b2-8001-3a140d35e2ab"
 
 # Per IP address: 20 license requests a minute (approximate, per Cloudflare location).
 [[ratelimits]]

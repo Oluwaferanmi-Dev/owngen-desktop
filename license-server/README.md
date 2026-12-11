@@ -21,6 +21,13 @@ new PC 5 times in 30 days before support has to help. Multi-seat Gumroad purchas
 The code is tested in `tests/license.test.cjs` (Node, with a D1 stand-in and a fake Gumroad) and was run locally in
 Cloudflare's own runtime with `wrangler dev --local`.
 
+## Status
+Deployed on 11 Dec 2026 to the OwnGen Cloudflare account: Worker `owngen-license` at
+`https://owngen-license.owngen.workers.dev`, D1 database `owngen-licenses` (id in `wrangler.toml`), signing key `k1`
+(generated inside Cloudflare, so **no copy of the private key exists outside it**; to rotate, make `k2`, see below).
+`GUMROAD_PRODUCT_ID` is still empty, so activation answers `not_configured` until it is set.
+The desktop app's `license-config.json` points here with `"required": false` until the Gumroad product exists.
+
 ## Deploy (first time)
 You need: a Cloudflare account (free plan is enough), the Gumroad product with **license keys turned on**, and Node 22.
 1. `cd license-server`

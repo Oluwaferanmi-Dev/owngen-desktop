@@ -1,6 +1,8 @@
 {
   "required": false,
-  "server": "",
-  "publicKeys": {},
+  "server": "https://owngen-license.owngen.workers.dev",
+  "publicKeys": {
+    "k1": "GGuv3RYfkvvSIFkCTbsava1s0EQ-aRR4oV06oArqr9M"
+  },
   "recheckDays": 7
 }
