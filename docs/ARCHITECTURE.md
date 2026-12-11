@@ -3,6 +3,7 @@
 ```
 OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server.exe, CUDA 12 DLLs) + .owngen-engine.json
  ├ main.cjs  IPC, window     models/     Z-Image-Turbo GGUF, Qwen3-4B GGUF, FLUX VAE, NSFW classifier (.onnx)
+ │                           models/video/  optional video pack: Wan 2.2 5B GGUF, UMT5-XXL GGUF, TAEHV; lora/ FastWan LoRA
  ├ lib/                      downloads/  partial downloads (resumable); engine archives are deleted after unpacking
  │  ├ hardware.cjs  nvidia-smi probe, support verdict, Visual C++ runtime check
  │  ├ setup.cjs     checks → engine (download + unzip) → model pack → verify; repair
@@ -13,6 +14,10 @@ OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server
  │  ├ png.cjs       CRC-32, PNG decode/encode, text chunks
  │  ├ params.cjs    presets, sizes, tiers, validation (source of truth)
  │  ├ history.cjs   history.json + thumbnails          store.cjs / log.cjs / paths.cjs
+ │  ├ avi.cjs       reads the engine's MJPG AVI (one JPEG per frame)
+ │  ├ mp4.cjs       writes H.264 samples into an MP4 (faststart); shared with the encoder page
+ │  ├ encoder.cjs   hidden window that encodes frames to H.264 with WebCodecs (encoder.html + encoder.js from src/encoder.ts)
+ │  ├ selftest.cjs  OWNGEN_SELFTEST=encoder: encode and play back a test clip, then exit (used by CI on Windows)
  ├ preload.cjs  narrow typed API (contextIsolation, sandbox, strict CSP)
  ├ engine-manifest.json  pinned engine archives, model files (URL, size, SHA-256) and tiers
  └ src/*.tsx → studio.js  React UI: Setup, Unsupported, Studio (Create), History
@@ -41,6 +46,15 @@ OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server
   exits with STATUS_DLL_NOT_FOUND, the error says the same.
 - **Everything the UI needs goes through `window.owngen`**; handlers return `{ok,value}|{ok:false,code,message}`.
   The renderer cannot open arbitrary URLs or paths.
+- **Video (Beta):** a separate pack (`video` and `files` in engine-manifest.json; `installVideo` in setup.cjs), offered when
+  `videoFor` in params.cjs allows it (6 GB VRAM and 12 GB RAM; `owngen-video.txt` or `OWNGEN_VIDEO=1` for testing). The engine
+  is restarted with the video arguments (`--diffusion-model` Wan 2.2 TI2V 5B, `--t5xxl`, `--tae`, `--lora-model-dir`) when the user
+  switches to Video, and back when they switch to Image. FastWan recipe per request: LoRA at strength 1, LCM, 3 steps,
+  sigmas 1 / 0.757 / 0.522 / 0, `txt_cfg` 1, 16 fps, 33 or 81 frames (4n+1). The engine must keep the LoRA in its own folder:
+  it scans every file in `--lora-model-dir` and refuses links that lead outside it.
+  The clip comes back as an MJPG AVI; up to 7 evenly spaced frames go through the content filter (any hit blocks the clip),
+  then a hidden window encodes H.264 (Constrained Baseline, hardware first, else software) and `mp4.cjs` writes the MP4 to
+  `Pictures\OwnGen`. The middle frame is kept as the history poster.
 - **Privacy:** the log never contains prompts (sd-server runs without `-v`; its output is logged without progress bars).
 
 ## sd-server API used (native, `/sdcpp/v1`)
@@ -49,17 +63,21 @@ OwnGen.exe (Electron)        engine/     stable-diffusion.cpp release (sd-server
   vae_tiling_params:{enabled}, output_format:"png", embed_image_metadata:false}` → 202 `{id}`.
 - `GET /jobs/{id}` polled every 250 ms → `status` queued/generating/completed/failed/cancelled, `progress.stage`
   (loading, preparing, sampling with completed/total, vae_decode), `result.images[0].b64_json`, `error`.
+- `POST /vid_gen` `{prompt, negative_prompt:"", width, height, seed, video_frames, fps, sample_params:{sample_method:"lcm",
+  sample_steps:3, custom_sigmas, guidance:{txt_cfg:1}}, lora:[{path, multiplier:1}], vae_tiling_params:{enabled:true},
+  output_format:"avi"}` → 202 `{id}`; the finished job has the AVI in `result.b64_json`.
 - `POST /jobs/{id}/cancel`.
 Progress maps to the app's stages: starting → loading (per model part, with a bar) → preparing → generating (step x of y) →
-finishing → checking (content filter). A "loading" after sampling (the VAE loads late) is shown as finishing.
+finishing → checking (content filter). A "loading" after sampling (the VAE loads late) is shown as finishing. A video job loads the text encoder, then the video model
+when sampling starts; the gap between the two is still shown as loading. `tiling` (decoding in tiles) is finishing.
 
 ## Error codes (engine.cjs, safety.cjs, setup.cjs)
 `out_of_memory, worker_crashed, generation_failed, model_invalid, engine_missing, engine_missing_dll, driver, startup_timeout,
-busy, bad_params, cancelled, filtered, safety_unavailable` and setup's `vc_redist_missing, disk_space, download_failed,
+busy, bad_params, cancelled, filtered, safety_unavailable, encode_failed` and setup's `vc_redist_missing, disk_space, download_failed,
 engine_invalid, cancelled` plus the hardware statuses. Out-of-memory/driver/model problems are recognised from the engine's
 output during the current image only.
 `OWNGEN_FAKE_ENGINE=1` swaps in `tests/fixtures/fake-sd-server.cjs` (same API) and a fake filter, for the automated tests.
 
 ## Not built yet
-Licensing/activation, signed installer + uninstaller, auto-update, app icon in the .exe, code signing, video on the new engine,
+Licensing/activation, signed installer + uninstaller, auto-update, app icon in the .exe, code signing,
 a user choice of a smaller pack (to save data), cleanup of 0.3's `runtime/`, `model/`, `video/` folders (diagnostics lists them).

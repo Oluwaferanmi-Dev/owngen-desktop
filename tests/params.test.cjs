@@ -79,3 +79,43 @@ test("forcing a pack never changes the sizes", () => {
   assert.equal(p.limitsFor(4096, 16 * GB, "nonsense").tier, "low");
   assert.equal(p.limitsFor(4096, 16 * GB).forced, false);
 });
+
+test("video: 6 GB cards and up with 12 GB of RAM; 4 GB cards are told why", () => {
+  const v4 = p.videoFor(4096, 16 * GB);
+  assert.equal(v4.ok, false);
+  assert.match(v4.reason, /6 GB/);
+  assert.match(v4.reason, /Yours has 4 GB/);
+  assert.equal(p.videoFor(6144, 16 * GB).ok, true);
+  assert.equal(p.videoFor(8192, 16 * GB).ok, true);
+  const lowRam = p.videoFor(8192, 8 * GB);
+  assert.equal(lowRam.ok, false);
+  assert.match(lowRam.reason, /12 GB of RAM/);
+  assert.equal(p.videoFor(0, 16 * GB).ok, false);
+});
+test("video: the test switch allows a 4 GB card and says so", () => {
+  const v = p.videoFor(4096, 16 * GB, true);
+  assert.equal(v.ok, true);
+  assert.equal(v.forced, true);
+  assert.equal(p.videoFor(8192, 16 * GB, true).forced, false, "not forced when the card qualifies anyway");
+  assert.equal(p.videoFor(0, 16 * GB, true).ok, false, "never without a GPU");
+});
+test("video: builds a FastWan request with 4n+1 frames and the style added", () => {
+  const ok = p.videoFor(8192, 16 * GB);
+  const { engine, record } = p.buildVideo({ prompt: " a fox in snow ", style: "cinematic", videoSize: "portrait", videoLength: "short", seed: 5 }, ok);
+  assert.match(engine.prompt, /^a fox in snow, cinematic film still/);
+  assert.deepEqual([engine.width, engine.height, engine.frames, engine.fps, engine.seed], [480, 832, 33, 16, 5]);
+  assert.deepEqual(record, { prompt: "a fox in snow", quality: "video", size: "portrait", length: "short", style: "cinematic" });
+  assert.equal(p.buildVideo({ prompt: "x", videoSize: "landscape", videoLength: "long", seed: null }, ok).engine.frames, 81);
+  for (const l of Object.values(p.VIDEO_LENGTHS)) assert.equal((l.frames - 1) % 4, 0, "Wan needs 4n+1 frames");
+  for (const s of Object.values(p.VIDEO_SIZES)) { assert.equal(s.width % 16, 0); assert.equal(s.height % 16, 0); }
+});
+test("video: refuses bad requests and PCs without video", () => {
+  const ok = p.videoFor(8192, 16 * GB);
+  const good = { prompt: "x", videoSize: "landscape", videoLength: "short", seed: null };
+  assert.throws(() => p.buildVideo(good, p.videoFor(4096, 16 * GB)), /6 GB/);
+  assert.throws(() => p.buildVideo({ ...good, prompt: " " }, ok), /Enter a prompt/);
+  assert.throws(() => p.buildVideo({ ...good, videoSize: "square" }, ok), /video size/);
+  assert.throws(() => p.buildVideo({ ...good, videoLength: "forever" }, ok), /video length/);
+  assert.throws(() => p.buildVideo({ ...good, seed: -1 }, ok), /Seed/);
+  assert.throws(() => p.buildVideo({ ...good, style: "nope" }, ok), /style/);
+});

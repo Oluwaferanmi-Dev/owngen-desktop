@@ -38,7 +38,7 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
       <main className="center-page"><div className="empty">
         <div className="big-icon"><Icon name="history" size={30} /></div>
         <h2>No images yet</h2>
-        <p className="muted">Images you create are saved to {state.outputDir} and listed here.</p>
+        <p className="muted">Images and videos you create are saved to {state.outputDir} and listed here.</p>
         <Button variant="primary" icon="sparkle" onClick={onCreate}>Create an image</Button>
       </div></main>
     );
@@ -59,7 +59,7 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
               <button type="button" className={`tile ${i.id === selected ? "on" : ""}`} onClick={() => setSelected(i.id)} aria-label={`Open image: ${i.prompt}`}>
                 {i.missing ? <span className="tile-missing"><Icon name="alert" /> File moved</span>
                   : i.thumbSrc ? <img src={i.thumbSrc} alt="" loading="lazy" /> : <span className="tile-missing"><Icon name="image" /></span>}
-                {i.kind === "video" && <span className="tile-badge" aria-label="Video"><Icon name="play" size={12} /> {((i.frames ?? 16) / (i.fps ?? 8)).toFixed(0)}s</span>}
+                {i.kind === "video" && <span className="tile-badge" aria-label="Video"><Icon name="play" size={12} /> {Math.round((i.frames ?? 16) / (i.fps ?? 8))}s</span>}
                 <span className="tile-cap">{i.prompt}</span>
               </button>
             </li>
@@ -77,10 +77,10 @@ export function HistoryView({ state, onUse, onCount, onCreate }:
           <p className="detail-prompt">{item.prompt}</p>
           <dl className="facts">
             <dt>Created</dt><dd>{when(item.createdAt)}</dd>
-            <dt>Type</dt><dd>{item.kind === "video" ? `Video · ${item.frames} frames${item.loop ? " · loop" : ""}` : "Image"}</dd>
+            <dt>Type</dt><dd>{item.kind === "video" ? `Video · ${item.frames && item.fps ? `${(item.frames / item.fps).toFixed(1)} s, ` : ""}${item.frames} frames${item.loop ? " · loop" : ""}` : "Image"}</dd>
             <dt>Size</dt><dd>{item.width}×{item.height}</dd>
             <dt>Style</dt><dd>{state.presets.styles[item.style]?.label ?? item.style}</dd>
-            <dt>Model</dt><dd>{item.model ? "Z-Image-Turbo" : "Stable Diffusion 1.5 (older version)"}</dd>
+            <dt>Model</dt><dd>{!item.model ? "Stable Diffusion 1.5 (older version)" : item.kind === "video" ? "Wan 2.2 5B (FastWan)" : "Z-Image-Turbo"}</dd>
             <dt>Steps</dt><dd>{item.steps}</dd>
             <dt>Seed</dt><dd>{item.seed}</dd>
             <dt>Time</dt><dd>{item.seconds.toFixed(1)}s</dd>

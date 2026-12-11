@@ -2,11 +2,11 @@
  "name": "owngen-desktop",
  "productName": "OwnGen",
  "private": true,
- "version": "0.4.2",
+ "version": "0.5.0",
  "main": "main.cjs",
  "scripts": {
   "typecheck": "tsc --noEmit",
-  "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outfile=studio.js",
+  "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outfile=studio.js && esbuild src/encoder.ts --bundle --minify --outfile=encoder.js",
   "test": "node --test --test-timeout=60000 \"tests/*.test.cjs\""
  },
  "dependencies": {

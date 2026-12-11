@@ -2,6 +2,7 @@ node_modules/
 cache/
 out/
 studio.js
+encoder.js
 *.zip
 __pycache__/
 .owngen-test/

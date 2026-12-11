@@ -8,18 +8,29 @@ export type Hardware = {
 export type QualityPreset = { label: string; steps: number };
 export type SizePreset = { label: string; width: number; height: number };
 export type StylePreset = { label: string; suffix: string };
+export type LengthPreset = { label: string; frames: number };
 export type Presets = {
   quality: Record<string, QualityPreset>;
   sizes: Record<string, SizePreset>;
   styles: Record<string, StylePreset>;
   defaults: Form;
   steps: { min: number; max: number };
+  video: { sizes: Record<string, SizePreset>; lengths: Record<string, LengthPreset>; fps: number };
 };
-export type Form = { prompt: string; quality: string; size: string; style: string; steps: number; seed: number | null };
+export type Mode = "image" | "video";
+export type Form = {
+  mode: Mode; prompt: string; quality: string; size: string; style: string; steps: number; seed: number | null;
+  videoSize: string; videoLength: string;
+};
+// Video on this PC: whether the card allows it, and whether the Video pack is downloaded.
+export type VideoInfo = {
+  ok: boolean; forced: boolean; reason: string | null; offered: boolean; installed: boolean; installing: boolean;
+  totalBytes: number; downloadBytes: number; model: string | null;
+};
 export type Settings = { form?: Partial<Form> };
 export type SetupState = { engine: boolean; model: boolean; ready: boolean; tier: Tier; downloadBytes: { engine: number; model: number } };
 export type AppState = {
-  version: string; hardware: Hardware; setup: SetupState; presets: Presets;
+  version: string; hardware: Hardware; setup: SetupState; presets: Presets; video: VideoInfo;
   settings: Settings; outputDir: string; root: string;
 };
 // Items from OwnGen 0.3 and older may be videos, or carry a negative prompt and guidance.
@@ -27,7 +38,7 @@ export type HistoryItem = {
   id: string; file: string; thumb: string | null; thumbSrc?: string | null; missing: boolean;
   kind?: "image" | "video"; poster?: string; frames?: number; fps?: number; loop?: boolean;
   model?: string; negative?: string; guidance?: number;
-  prompt: string; quality: string; size: string; style: string;
+  prompt: string; quality: string; size: string; style: string; length?: string;
   steps: number; seed: number; seconds: number; width: number; height: number;
   createdAt: string;
 };
@@ -38,7 +49,11 @@ export type SetupEvent =
   | { type: "log"; line: string }
   | { type: "complete" }
   | { type: "failed"; code: string; message: string };
-export type GenStage = "starting" | "loading" | "preparing" | "generating" | "finishing" | "checking";
+export type GenStage = "starting" | "loading" | "preparing" | "generating" | "finishing" | "checking" | "saving";
+export type VideoPackEvent =
+  | { type: "progress"; id: string; fraction: number; detail: string }
+  | { type: "complete" }
+  | { type: "failed"; code: string; message: string };
 export type GenEvent =
   | { event: "stage"; stage: GenStage }
   | { event: "progress"; stage: GenStage; step: number; total: number };
@@ -52,6 +67,10 @@ export interface OwnGenApi {
   warmup(): Promise<Env<void>>;
   generate(form: Form): Promise<Env<{ item: HistoryItem; src: string }>>;
   cancelGeneration(): Promise<Env<void>>;
+  video: {
+    install(): Promise<Env<void>>; cancel(): Promise<Env<void>>; remove(): Promise<Env<VideoInfo>>;
+    generate(form: Form): Promise<Env<{ item: HistoryItem; src: string }>>;
+  };
   history: {
     list(): Promise<Env<HistoryItem[]>>; image(id: string): Promise<Env<string>>;
     reveal(id: string): Promise<Env<void>>; open(id: string): Promise<Env<void>>;
@@ -60,10 +79,11 @@ export interface OwnGenApi {
   };
   openFolder(): Promise<Env<void>>;
   setSettings(patch: object): Promise<Env<void>>;
-  openLink(key: "modelLicense" | "vcRedist"): Promise<Env<void>>;
+  openLink(key: "modelLicense" | "videoModelLicense" | "vcRedist"): Promise<Env<void>>;
   copyDiagnostics(): Promise<Env<number>>;
   onSetup(fn: (e: SetupEvent) => void): () => void;
   onGeneration(fn: (e: GenEvent) => void): () => void;
   onEngine(fn: (e: EngineStatus) => void): () => void;
+  onVideoPack(fn: (e: VideoPackEvent) => void): () => void;
 }
 declare global { interface Window { owngen: OwnGenApi } }

@@ -11,8 +11,13 @@
 | Qwen3-4B-Instruct-2507 (Qwen, Alibaba), GGUF by unsloth | Apache-2.0 | downloaded at setup (text encoder) |
 | FLUX VAE `ae.safetensors` (copy in Comfy-Org/Z-Image-Turbo) | Apache-2.0 | downloaded at setup; the same VAE is published with FLUX.1-schnell under Apache-2.0 |
 | vit-base-nsfw-detector (AdamCodd), quantized ONNX | Apache-2.0 | downloaded at setup (content filter); fine-tuned from google/vit-base-patch16-384 (Apache-2.0). Training-data licence not stated: confirm before launch |
+| Wan2.2-TI2V-5B (Wan-AI, Alibaba), GGUF Q4_K_M by QuantStack/Wan2.2-TI2V-5B-GGUF | Apache-2.0 | optional video pack, downloaded only when the user asks for it |
+| FastWan2.2-TI2V-5B (FastVideo / Hao AI Lab), as a rank-128 LoRA extracted by hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF | Apache-2.0 | optional video pack (makes a clip in 3 steps) |
+| UMT5-XXL encoder (Google), GGUF Q4_K_M by city96/umt5-xxl-encoder-gguf | Apache-2.0 | optional video pack (text encoder) |
+| TAEHV `taew2_2` (madebyollin/taehv) | MIT | optional video pack (small, fast decoder for video frames); pinned to a GitHub commit |
+| H.264 encoder used to save clips as MP4 (OpenH264 inside Electron/Chromium, or the PC's own hardware encoder through WebCodecs) | BSD-2-Clause (OpenH264); H.264 patents licensed through the Via LA AVC pool | not a separate download. AVC pool royalties are waived for the first 100,000 units a year; confirm with counsel before selling at scale |
 | Microsoft Visual C++ Redistributable | Microsoft licence | **not bundled**; users install it from Microsoft if missing |
 | Poppins, Inter, JetBrains Mono | SIL OFL 1.1 | licences in `assets/fonts/` |
 | OwnGen logo/marks | OwnGen brand kit | |
 
-Generated images: Z-Image-Turbo's Apache-2.0 licence places no restriction on outputs; the user is responsible for how they use them.
+Generated images and clips: the Apache-2.0 licences of Z-Image-Turbo and Wan 2.2 place no restriction on outputs; the user is responsible for how they use them.

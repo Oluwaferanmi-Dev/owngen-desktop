@@ -57,7 +57,7 @@ export function App() {
       <span className="spacer" />
       <div className="settings-anchor">
         <button type="button" className="icon-btn" aria-label="Settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((o) => !o)}><Icon name="gear" /></button>
-        {settingsOpen && <SettingsPanel version={state.version} tierLabel={state.hardware.limits.tierLabel} ready={ready}
+        {settingsOpen && <SettingsPanel version={state.version} tierLabel={state.hardware.limits.tierLabel} ready={ready} video={state.video} onRefresh={refresh}
           onRepair={() => { if (state.setup.ready) setRepair(true); }} onClose={() => setSettingsOpen(false)} />}
       </div>
       {state.hardware.gpu && (
@@ -76,14 +76,16 @@ export function App() {
   else body = (
     <>
       <StudioView state={state} form={form} setForm={updateForm} engine={engine} hidden={tab !== "create"}
-        onGenerated={() => setCount((c) => (c ?? 0) + 1)} onRepair={() => setRepair(true)} />
+        onGenerated={() => setCount((c) => (c ?? 0) + 1)} onRepair={() => setRepair(true)} onRefresh={refresh} />
       {tab === "history" && (
         <HistoryView state={state} onCount={setCount} onCreate={() => setTab("create")}
           onUse={(i: HistoryItem) => {
-            // Items made by the old engine (or videos) bring back the prompt, style and seed only.
-            const current = !!i.model && i.kind !== "video";
-            updateForm(sanitize({ ...form, prompt: i.prompt, style: i.style, seed: i.seed,
-              ...(current ? { quality: i.quality, size: i.size, steps: i.steps } : {}) }, state));
+            // Items made by the old engine (0.3 and older) bring back the prompt, style and seed only.
+            const base = { ...form, prompt: i.prompt, style: i.style, seed: i.seed };
+            const next = !i.model ? base
+              : i.kind === "video" ? { ...base, mode: "video" as const, videoSize: i.size, videoLength: i.length ?? form.videoLength }
+              : { ...base, mode: "image" as const, quality: i.quality, size: i.size, steps: i.steps };
+            updateForm(sanitize(next, state));
             setTab("create");
           }} />
       )}
@@ -111,5 +113,8 @@ function sanitize(f: Form, s: AppState): Form {
     size: hardware.limits.sizes.includes(f.size) ? f.size : hardware.limits.defaultSize,
     style: presets.styles[f.style] ? f.style : "none",
     seed: typeof f.seed === "number" ? f.seed : null,
+    mode: f.mode === "video" ? "video" : "image",
+    videoSize: presets.video.sizes[f.videoSize] ? f.videoSize : d.videoSize,
+    videoLength: presets.video.lengths[f.videoLength] ? f.videoLength : d.videoLength,
   };
 }

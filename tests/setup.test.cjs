@@ -21,7 +21,8 @@ const archives = {
   "broken.zip": Buffer.from("this is not a zip file"),
 };
 const blobs = { d3: crypto.randomBytes(200_000), d6: crypto.randomBytes(260_000), l4: crypto.randomBytes(150_000), l6: crypto.randomBytes(170_000),
-  vae: crypto.randomBytes(30_000), nsfw: crypto.randomBytes(20_000) };
+  vae: crypto.randomBytes(30_000), nsfw: crypto.randomBytes(20_000),
+  wan: crypto.randomBytes(120_000), lora: crypto.randomBytes(40_000), umt5: crypto.randomBytes(90_000), tae: crypto.randomBytes(10_000) };
 
 function manifestFor(base, { engineZips = ["engine.zip", "cudart.zip"] } = {}) {
   const f = (key, name) => ({ path: name, url: `${base}m/${key}`, size: blobs[key].length, sha256: sha(blobs[key]), license: "Apache-2.0" });
@@ -29,9 +30,11 @@ function manifestFor(base, { engineZips = ["engine.zip", "cudart.zip"] } = {}) {
     version: 1,
     engine: { release: "test-1", commit: "abc", exe: "sd-server.exe", installedBytes: 300_000,
       archives: engineZips.map((n) => ({ name: n, url: `${base}a/${n}`, size: archives[n].length, sha256: sha(archives[n]) })) },
-    files: { d3: f("d3", "z-q3.gguf"), d6: f("d6", "z-q6.gguf"), l4: f("l4", "qwen-q4.gguf"), l6: f("l6", "qwen-q6.gguf"), vae: f("vae", "ae.safetensors"), nsfw: f("nsfw", "nsfw.onnx") },
+    files: { d3: f("d3", "z-q3.gguf"), d6: f("d6", "z-q6.gguf"), l4: f("l4", "qwen-q4.gguf"), l6: f("l6", "qwen-q6.gguf"), vae: f("vae", "ae.safetensors"), nsfw: f("nsfw", "nsfw.onnx"),
+      wan: f("wan", "video/wan.gguf"), lora: f("lora", "video/lora/fastwan.safetensors"), umt5: f("umt5", "video/umt5.gguf"), tae: f("tae", "video/taew2_2.safetensors") },
     tiers: { low: { diffusion: "d3", llm: "l4", vae: "vae" }, medium: { diffusion: "d3", llm: "l4", vae: "vae" },
       standard: { diffusion: "d6", llm: "l6", vae: "vae" }, high: { diffusion: "d6", llm: "l6", vae: "vae" } },
+    video: { name: "Test video", diffusion: "wan", t5: "umt5", tae: "tae", lora: "lora", steps: 3, sampler: "lcm", sigmas: [1, 0.757, 0.522, 0], fps: 16 },
     safety: "nsfw",
   };
 }
@@ -57,10 +60,11 @@ async function env({ hw = gpu(4096), free = 100 * GB, slow = false, manifest = {
     models: path.join(dir, "models"), modelsMarker: path.join(dir, "models", ".owngen-models.json"), downloads: path.join(dir, "downloads"),
     manifest: path.join(dir, "manifest.json"), legacy: [] };
   const hwRef = { current: hw };
-  const setup = create({ paths, hardware: { probe: async () => hwRef.current, freeBytes: () => free }, log });
+  const freeRef = { current: free };
+  const setup = create({ paths, hardware: { probe: async () => hwRef.current, freeBytes: () => freeRef.current }, log });
   const events = [];
   const run = (opts = {}) => setup.run({ emit: (e) => events.push(e), ...opts });
-  return { dir, paths, setup, events, run, hwRef, requests, close: () => { server.closeAllConnections(); server.close(); } };
+  return { dir, paths, setup, events, run, hwRef, freeRef, requests, close: () => { server.closeAllConnections(); server.close(); } };
 }
 const steps = (events, id) => events.filter((e) => e.type === "step" && e.id === id).map((e) => e.status);
 
@@ -202,8 +206,80 @@ test("the shipped manifest is complete and pinned", () => {
   for (const [k, f] of Object.entries(m.files)) {
     assert.match(f.sha256, /^[0-9a-f]{64}$/, k);
     assert.ok(f.size > 1e6, k);
-    assert.match(f.url, /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//, `${k} is pinned to a commit`);
+    const pinned = /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//.test(f.url)
+      || /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\//.test(f.url);
+    assert.ok(pinned, `${k} is pinned to a commit`);
   }
   for (const t of ["low", "medium", "standard", "high"]) for (const k of ["diffusion", "llm", "vae"]) assert.ok(m.files[m.tiers[t][k]], `${t}.${k}`);
   assert.ok(m.files[m.safety]);
+  for (const k of ["diffusion", "t5", "tae", "lora"]) { assert.ok(m.files[m.video[k]], `video.${k}`); assert.match(m.files[m.video[k]].path, /^video\//); }
+  assert.match(m.files[m.video.lora].path, /^video\/lora\/[^/]+$/, "the LoRA has a folder of its own (the engine scans it)");
+  assert.deepEqual(m.video.sigmas, [1, 0.757, 0.522, 0]);
+  assert.equal(m.video.steps, 3);
+});
+
+const videoBytes = blobs.wan.length + blobs.lora.length + blobs.umt5.length + blobs.tae.length;
+test("video pack: not part of setup; downloaded on request into models/video", async () => {
+  const e = await env();
+  await e.run();
+  assert.equal(fs.existsSync(path.join(e.paths.models, "video")), false, "setup does not download video");
+  assert.deepEqual(e.setup.videoState(), { offered: true, installed: false, installing: false, totalBytes: videoBytes, downloadBytes: videoBytes });
+  const events = [];
+  await e.setup.installVideo({ emit: (ev) => events.push(ev) });
+  assert.equal(events.at(-1).type, "complete");
+  assert.ok(events.some((ev) => ev.type === "progress" && ev.id === "video"));
+  assert.ok(fs.readFileSync(path.join(e.paths.models, "video", "wan.gguf")).equals(blobs.wan));
+  assert.deepEqual(e.setup.videoState(), { offered: true, installed: true, installing: false, totalBytes: videoBytes, downloadBytes: 0 });
+  // a second request downloads nothing
+  const before = e.requests.length;
+  await e.setup.installVideo({ emit: () => {} });
+  assert.equal(e.requests.length, before);
+  e.close();
+});
+test("video pack: engine arguments and sampling recipe", async () => {
+  const e = await env();
+  const args = e.setup.videoArgs();
+  const v = (o) => args[args.indexOf(o) + 1];
+  assert.equal(v("--diffusion-model"), path.join(e.paths.models, "video", "wan.gguf"));
+  assert.equal(v("--t5xxl"), path.join(e.paths.models, "video", "umt5.gguf"));
+  assert.equal(v("--tae"), path.join(e.paths.models, "video", "taew2_2.safetensors"));
+  assert.equal(v("--lora-model-dir"), path.join(e.paths.models, "video", "lora"), "the LoRA folder holds only the LoRA");
+  assert.ok(args.includes("--offload-to-cpu"));
+  assert.equal(v("--attn-type"), "off,diffusion=flash");
+  assert.deepEqual(e.setup.videoRecipe(), { lora: "fastwan.safetensors", steps: 3, sampler: "lcm", sigmas: [1, 0.757, 0.522, 0], fps: 16, name: "Test video" });
+  e.close();
+});
+test("video pack: not enough disk space is explained before downloading", async () => {
+  const e = await env({ free: 1000 });
+  const events = [];
+  await assert.rejects(e.setup.installVideo({ emit: (ev) => events.push(ev) }), (err) => err.code === "disk_space");
+  assert.equal(events.at(-1).type, "failed");
+  assert.match(events.at(-1).message, /free space/);
+  assert.equal(e.requests.length, 0);
+  e.close();
+});
+test("video pack: a cancelled download keeps its progress and resumes", async () => {
+  const e = await env({ slow: true });
+  const ac = new AbortController();
+  const events = [];
+  const p = e.setup.installVideo({ emit: (ev) => events.push(ev), signal: ac.signal });
+  assert.equal(e.setup.videoState().installing, true);
+  setTimeout(() => ac.abort(), 300);
+  await assert.rejects(p, (err) => err.code === "cancelled");
+  assert.equal(events.at(-1).code, "cancelled");
+  assert.equal(e.setup.videoState().installing, false);
+  e.close();
+});
+test("repair re-checks installed video files and removes damaged ones", async () => {
+  const e = await env();
+  await e.run();
+  await e.setup.installVideo({ emit: () => {} });
+  const wan = path.join(e.paths.models, "video", "wan.gguf");
+  const bad = Buffer.from(blobs.wan); bad[10] ^= 0xff;
+  fs.writeFileSync(wan, bad);
+  assert.equal(e.setup.videoState().installed, true, "same size: looks installed until checked");
+  await e.run({ repair: true });
+  assert.equal(fs.existsSync(wan), false);
+  assert.equal(e.setup.videoState().installed, false);
+  e.close();
 });

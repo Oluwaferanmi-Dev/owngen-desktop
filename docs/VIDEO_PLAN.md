@@ -1,9 +1,12 @@
 # Video generation — research and plan (new engine)
 
-**Status (2026-12-10):** research done, plus a small proof run on a CPU-only Linux machine. Nothing is built in the
-app yet. Owner decisions so far: images come first; video stays inside the $29.99 licence; **video is for 6 GB cards and
-up**. 4 GB cards get video only if the test kit shows it works without trouble; otherwise they see a plain "video needs a
-6 GB card" message. **Text-to-video only**: OwnGen will not animate pictures (owner decision, 2026-12-10).
+**Status (2026-12-11): built in the app as a Beta (0.5.0).** Create → Video makes 2- or 5-second clips from text on cards
+with 6 GB+ and PCs with 12 GB+ RAM, after an optional 7.8 GB download; clips are checked by the content filter and saved
+as MP4. Tested here: the whole flow in the real app with the real engine and models on a CPU (section 4b), and the MP4
+writer (plays back in Chromium, checked with ffprobe). **Not yet tested:** any GPU (speed, memory, 4 GB feasibility) and
+the MP4 encoder on Windows (CI checks it on every build from 0.5.0). Owner decisions: images first; video inside the
+$29.99 licence; **6 GB cards and up**, 4 GB only if a test shows it works (`owngen-video.txt` switches it on for that
+test); **text-to-video only** (2026-12-10).
 
 Labels used below: **tested** = run here and seen working; **from docs** = the engine's own documentation or the model
 card; **estimate** = worked out from other numbers, not measured; **unknown** = needs a real GPU.
@@ -99,17 +102,18 @@ slower) for picture mode only. Decide after the GPU tests.
    `--max-vram` budget can make the 8 GB RTX 4060 behave roughly like a 6 GB card (an approximation, since it limits the
    managed weights, not every buffer). One short run on David's 4 GB card shows whether 4 GB is worth offering at all.
 2. **Speed** on the RTX 3050 4 GB and RTX 4060 8 GB, for 2-second and 5-second clips.
-3. **MP4 export.** WhatsApp and phones handle MP4 (H.264) far better than WebM. The plan is to encode MP4 inside the
-   app with Windows' own H.264 encoder through WebCodecs (`VideoEncoder`, `avc1`), plus a small MIT MP4 muxer, so OwnGen
-   ships no codec. Whether Electron 39 on Windows offers that encoder must be checked on Windows (a GitHub Actions
-   Windows runner can do this for free). Fallback: save WebM only.
-4. **Safety.** Run the existing ViT filter on sampled frames (for example every 4th frame plus the last); block the clip if
-   any frame is flagged. Text-to-video only means users cannot feed in photos of real people, which removes the main
+3. **MP4 export — built.** WebCodecs `VideoEncoder` (`avc1.42E01F`, hardware first, else the software H.264 encoder that
+   ships inside Electron) in a hidden window, plus OwnGen's own small MP4 writer (`lib/mp4.cjs`), so no extra codec is
+   downloaded. **Tested** on Linux (software encoder; ffprobe: H.264 Constrained Baseline, 16 fps, plays in Chromium).
+   On Windows the CI job `encoder-check` encodes and plays back a test clip on every build.
+4. **Safety — built.** The existing ViT filter checks 7 evenly spaced frames (first and last included); any flagged
+   frame blocks the clip and nothing is saved. Text-to-video only means users cannot feed in photos of real people, which removes the main
    deepfake route.
 5. **RAM and disk.** 16 GB RAM machines are fine for a 2-second clip (8.6 GiB peak); 8 GB RAM machines should not get
    video. Video adds ~7.8 GB of disk.
-6. **Licences** to add to THIRD_PARTY_NOTICES when video ships: Wan 2.2 and FastWan (Apache-2.0), UMT5-XXL encoder
-   (Apache-2.0), TAEHV (MIT).
+6. **Licences** — added to THIRD_PARTY_NOTICES: Wan 2.2 and FastWan (Apache-2.0), UMT5-XXL encoder (Apache-2.0), TAEHV
+   (MIT), and the H.264 note (Electron already includes an H.264 encoder; AVC pool royalties are waived for the first
+   100,000 units a year — confirm with counsel before selling at scale).
 
 ## 6. Plan
 
@@ -119,9 +123,10 @@ slower) for picture mode only. Decide after the GPU tests.
    one short run on David's 3050 (4 GB). Records time, GPU memory, RAM and any crash; includes the Windows MP4 encoder
    check. Runs only after the image tests are finished.
 3. **Decide** from the kit: sizes and clip lengths per card (6 GB and 8 GB+), whether 4 GB is offered, TAEHV or full VAE.
-4. **Build in the app:** a Video tab, off by default at first; an optional "Video pack" download in Settings (image-only
-   users never download it); clips in History with a poster frame; safety
-   filter on frames; MP4 export if step 3 confirms it; engine model switching or unloading between image and video.
+4. **Built (0.5.0, Beta):** an Image | Video switch on the Create screen; the optional video pack downloads from there
+   (image-only users never download it) and can be removed in Settings; clips in History with a poster frame; content filter
+   on frames; MP4 export; the engine restarts with the right model when the user switches between Image and Video.
+   The owner chose to build before the GPU test kit, so step 2 and 3 now happen with the app itself (TESTING.md §8).
 5. **Test and release** on the same cards, then update the website and supported-card list.
 
 ## 7. History: 0.3 design (retired)

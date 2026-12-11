@@ -24,14 +24,18 @@ const archives = {
   "cudart.zip": makeZip({ "cudart64_12.dll": crypto.randomBytes(400_000) }),
 };
 const blobs = { d3: crypto.randomBytes(1_500_000), d6: crypto.randomBytes(1_600_000), l4: crypto.randomBytes(900_000), l6: crypto.randomBytes(950_000),
-  vae: crypto.randomBytes(200_000), nsfw: crypto.randomBytes(100_000) };
+  vae: crypto.randomBytes(200_000), nsfw: crypto.randomBytes(100_000),
+  wan: crypto.randomBytes(1_200_000), lora: crypto.randomBytes(300_000), umt5: crypto.randomBytes(900_000), tae: crypto.randomBytes(50_000) };
+const VIDEO_KEYS = ["wan", "lora", "umt5", "tae"];
 function manifestFor(base) {
   const f = (key, name) => ({ path: name, url: `${base}m/${key}`, size: blobs[key].length, sha256: sha(blobs[key]), license: "Apache-2.0" });
   return {
     version: 1,
     engine: { release: "e2e-1", commit: "abc", exe: "sd-server.exe", installedBytes: 2_000_000,
       archives: Object.keys(archives).map((n) => ({ name: n, url: `${base}a/${n}`, size: archives[n].length, sha256: sha(archives[n]) })) },
-    files: { d3: f("d3", "z-q3.gguf"), d6: f("d6", "z-q6.gguf"), l4: f("l4", "qwen-q4.gguf"), l6: f("l6", "qwen-q6.gguf"), vae: f("vae", "ae.safetensors"), nsfw: f("nsfw", "nsfw.onnx") },
+    files: { d3: f("d3", "z-q3.gguf"), d6: f("d6", "z-q6.gguf"), l4: f("l4", "qwen-q4.gguf"), l6: f("l6", "qwen-q6.gguf"), vae: f("vae", "ae.safetensors"), nsfw: f("nsfw", "nsfw.onnx"),
+      wan: f("wan", "video/wan.gguf"), lora: f("lora", "video/lora/fastwan.safetensors"), umt5: f("umt5", "video/umt5.gguf"), tae: f("tae", "video/taew2_2.safetensors") },
+    video: { name: "Wan test", diffusion: "wan", t5: "umt5", tae: "tae", lora: "lora", steps: 3, sampler: "lcm", sigmas: [1, 0.757, 0.522, 0], fps: 16 },
     tiers: { low: { diffusion: "d3", llm: "l4", vae: "vae", vaeTiling: true }, medium: { diffusion: "d3", llm: "l4", vae: "vae" },
       standard: { diffusion: "d6", llm: "l6", vae: "vae" }, high: { diffusion: "d6", llm: "l6", vae: "vae" } },
     safety: "nsfw",
@@ -61,7 +65,15 @@ function install(root, m, tier) {
   for (const k of [t.diffusion, t.llm, t.vae, m.safety]) fs.writeFileSync(path.join(root, "models", m.files[k].path), blobs[k]);
 }
 
-async function launch({ gpus = GPU(4096), tier = "low", ready = true, base = "http://127.0.0.1:1/", size = { width: 1180, height: 780 }, env = {}, home: reuseHome, root: reuseRoot } = {}) {
+// Puts the Video pack in place, as its download would.
+function installVideo(root, m) {
+  for (const k of VIDEO_KEYS) {
+    fs.mkdirSync(path.dirname(path.join(root, "models", m.files[k].path)), { recursive: true });
+    fs.writeFileSync(path.join(root, "models", m.files[k].path), blobs[k]);
+  }
+}
+
+async function launch({ gpus = GPU(4096), tier = "low", ready = true, video = false, base = "http://127.0.0.1:1/", size = { width: 1180, height: 780 }, env = {}, home: reuseHome, root: reuseRoot } = {}) {
   const home = reuseHome || fs.mkdtempSync(path.join(os.tmpdir(), "og-home-"));
   const root = reuseRoot || fs.mkdtempSync(path.join(os.tmpdir(), "og-root-"));
   const manifest = path.join(root, "manifest.json");
@@ -69,6 +81,7 @@ async function launch({ gpus = GPU(4096), tier = "low", ready = true, base = "ht
     const m = manifestFor(base);
     fs.writeFileSync(manifest, JSON.stringify(m));
     if (ready) install(root, m, tier);
+    if (video) installVideo(root, m);
   }
   const app = await electron.launch({
     executablePath: ELECTRON, args: ["--no-sandbox", "--disable-gpu", APP],
@@ -101,7 +114,9 @@ const scenarios = {
     // the old engine's controls are gone
     assert.equal(await page.locator("#negative").count(), 0);
     assert.equal(await page.getByText("Prompt strength").count(), 0);
-    assert.equal(await page.getByRole("radio", { name: /Video/ }).count(), 0);
+    // Image is the starting mode; Video is next to it
+    assert.equal(await page.getByRole("radio", { name: "Image" }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.getByRole("radio", { name: "Video" }).count(), 1);
 
     await page.locator("#prompt").fill("Warm evening light on a Lagos street");
     await page.getByRole("radio", { name: "Photo" }).click();
@@ -156,6 +171,109 @@ const scenarios = {
     assert.equal(fs.readdirSync(pics).filter((f) => f.endsWith(".png")).length, 2, "file kept");
     await page.close().catch(() => {});
     noProblems(problems);
+    await app.close();
+  },
+
+  async "video: a 4 GB card is told video needs 6 GB, and images still work"() {
+    const { app, page, root, problems } = await launch();
+    await page.getByText("Ready").waitFor({ timeout: 20000 });
+    await page.getByRole("radio", { name: "Video" }).click();
+    await page.getByText("Video isn’t available on this PC").waitFor();
+    await page.getByText(/6 GB of memory or more\. Yours has 4 GB/).waitFor();
+    assert.equal(await page.getByRole("button", { name: /Download video pack/ }).count(), 0);
+    await page.locator("#prompt").fill("A fox in the snow");
+    assert.equal(await page.getByRole("button", { name: "Generate video" }).isDisabled(), true);
+    await shot(page, "20-video-4gb");
+    await page.getByRole("button", { name: "Make images instead" }).click();
+    assert.equal(await page.getByRole("radio", { name: "Image" }).getAttribute("aria-checked"), "true");
+    assert.equal(fs.existsSync(path.join(root, "models", "video")), false);
+    noProblems(problems);
+    await app.close();
+  },
+
+  async "video: download the pack, make a clip, save it as MP4, find it in History"() {
+    const files = await fileServer({ chunk: 400_000, everyMs: 30 });
+    const { app, page, home, root, problems } = await launch({ gpus: GPU(8192), tier: "standard", base: files.base, env: { OWNGEN_FAKE_STEP_DELAY: "0.05" } });
+    try {
+      await page.getByText("Ready").waitFor({ timeout: 20000 });
+      await page.getByRole("radio", { name: "Video" }).click();
+      await page.getByRole("button", { name: /Download video pack \(2 MB\)/ }).waitFor();
+      await shot(page, "21-video-pack");
+      await page.getByRole("button", { name: /Download video pack/ }).click();
+      await page.getByRole("progressbar", { name: "Video pack download" }).waitFor();
+      await page.getByText("Video pack ready").waitFor({ timeout: 30000 });
+      await page.getByText("Your video will appear here").waitFor();
+      for (const k of VIDEO_KEYS) assert.ok(fs.readFileSync(path.join(root, "models", JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8")).files[k].path)).equals(blobs[k]), k);
+
+      await page.locator("#prompt").fill("A fox trotting through falling snow");
+      await page.getByRole("radio", { name: /480×832/ }).click();
+      await page.getByRole("button", { name: "Generate video" }).click();
+      await page.getByText(/Starting the video engine|Loading the video model|Drawing the clip/).first().waitFor();
+      await shot(page, "22-video-generating");
+      const vid = page.locator("figure.result video");
+      await vid.waitFor({ timeout: 60000 });
+      await page.waitForFunction(() => { const v = document.querySelector("figure.result video"); return v && v.readyState >= 2; }, null, { timeout: 20000 });
+      const dims = await vid.evaluate((v) => ({ w: v.videoWidth, h: v.videoHeight, d: v.duration }));
+      assert.deepEqual([dims.w, dims.h], [480, 832], "the MP4 decodes at the chosen size");
+      assert.ok(Math.abs(dims.d - 33 / 16) < 0.1, `2-second clip (${dims.d})`);
+      await page.getByText(/480×832 · 2\.1 s clip · seed \d+/).waitFor();
+      await shot(page, "23-video-result");
+      const pics = path.join(home, "Pictures", "OwnGen");
+      const mp4s = fs.readdirSync(pics).filter((f) => f.endsWith(".mp4"));
+      assert.equal(mp4s.length, 1, "clip saved to Pictures/OwnGen");
+      assert.equal(fs.readFileSync(path.join(pics, mp4s[0])).toString("latin1", 4, 8), "ftyp");
+
+      // History: a video tile with its length, details, and "Use these settings"
+      await page.getByRole("button", { name: /History/ }).click();
+      await page.getByRole("button", { name: /Open image: A fox trotting/ }).click();
+      await page.locator(".tile-badge", { hasText: "2s" }).waitFor();
+      await page.locator(".detail-img video").waitFor();
+      await page.getByText("Wan 2.2 5B (FastWan)").waitFor();
+      await page.getByText(/Video · 2\.1 s, 33 frames/).waitFor();
+      await shot(page, "24-video-history");
+      await page.getByRole("button", { name: "Use these settings" }).click();
+      assert.equal(await page.getByRole("radio", { name: "Video" }).getAttribute("aria-checked"), "true");
+      assert.equal(await page.getByRole("radio", { name: /480×832/ }).getAttribute("aria-checked"), "true");
+
+      // back to images: the engine is restarted with the image model
+      await page.getByRole("radio", { name: "Image" }).click();
+      await page.locator("#prompt").fill("A still life after the clip");
+      await page.getByRole("button", { name: "Generate", exact: true }).click();
+      await page.getByRole("img", { name: "A still life after the clip" }).waitFor({ timeout: 20000 });
+
+      // the safety filter blocks a clip and nothing is saved
+      await page.getByRole("radio", { name: "Video" }).click();
+      await page.locator("#prompt").fill("__filtered__ clip");
+      await page.getByRole("button", { name: "Generate video" }).click();
+      await page.getByText("The safety filter blocked this clip. Try rewording your prompt.").waitFor({ timeout: 60000 });
+      assert.equal(fs.readdirSync(pics).filter((f) => f.endsWith(".mp4")).length, 1, "blocked clip not saved");
+
+      // diagnostics list the clip
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page.getByText(/installed, 0\.0 GB/).waitFor();
+      await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Copy diagnostics" }).click();
+      await page.getByText("Diagnostics copied").waitFor();
+      const diag = await app.evaluate(async ({ clipboard }) => clipboard.readText());
+      assert.match(diag, /video 480x832 33 frames · total [\d.]+s \(engine [\d.]+s: prompt 7\.39s, sampling 31\.32s, decode 3\.64s; MP4 \d+ ms, (software|hardware)\)/);
+      assert.match(diag, /^Video \{"ok":true/m);
+      assert.doesNotMatch(diag, /fox trotting/, "prompts never appear in diagnostics");
+      noProblems(problems);
+    } finally {
+      await app.close();
+      files.close();
+    }
+  },
+
+  async "video: the test switch allows the pack on a 4 GB card, and the pack can be removed"() {
+    const { app, page, root } = await launch({ video: true, env: { OWNGEN_VIDEO: "1" } });
+    await page.getByText("Ready").waitFor({ timeout: 20000 });
+    await page.getByRole("radio", { name: "Video" }).click();
+    await page.getByText("Your video will appear here").waitFor();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Remove video pack" }).click();
+    await page.getByRole("button", { name: /Delete 0\.0 GB of video files/ }).click();
+    await page.getByText(/not downloaded/).waitFor();
+    assert.equal(fs.existsSync(path.join(root, "models", "video", "wan.gguf")), false);
     await app.close();
   },
 
@@ -312,7 +430,7 @@ const scenarios = {
     await page.getByRole("button", { name: "Copy diagnostics" }).click();
     await page.getByText("Diagnostics copied").waitFor();
     const diag = await app.evaluate(async ({ clipboard }) => clipboard.readText());
-    assert.match(diag, /--- recent images \(newest last\) ---\n.*768x768 12 steps · pack Lite · total [\d.]+s \(prompt \?, sampling 31\.32s, decode 3\.64s\) · GPU memory in use 1234 MiB before, 1234 MiB after/);
+    assert.match(diag, /--- recent images and clips \(newest last\) ---\n.*768x768 12 steps · pack Lite · total [\d.]+s \(prompt 7\.39s, sampling 31\.32s, decode 3\.64s\) · GPU memory in use 1234 MiB before, 1234 MiB after/);
     assert.doesNotMatch(diag, /A red fox/, "prompts never appear in diagnostics");
     await app.close();
   },

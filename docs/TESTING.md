@@ -1,4 +1,4 @@
-# Hardware & clean-machine test plan (0.4.2, new engine)
+# Hardware & clean-machine test plan (0.5.0, new engine)
 
 Automated tests cover everything that does not need an NVIDIA GPU or Windows (`npm test`, `tests/e2e.cjs`), and the app has been
 run end to end on Linux with the real stable-diffusion.cpp server (CPU build), the real Z-Image-Turbo Lite files and the real
@@ -62,6 +62,32 @@ Record results in the table at the end. Report failures with **Copy diagnostics*
 1. Windows Defender + one other antivirus: false positives on `OwnGen.exe`, `engine\*.exe/dll`, `onnxruntime.dll`?
 2. Non-ASCII user name / folder with spaces (e.g. `C:\Users\Zoë Okafor\OwnGen`) → setup and generation still work.
 3. Two copies at once → the second only focuses the first window.
+
+## 8. Video (0.5.0, Beta)
+Video is offered on cards with 6 GB of video memory or more and PCs with 12 GB of RAM or more. It is a separate,
+optional download of about 7.8 GB (Wan 2.2 TI2V 5B + FastWan, UMT5-XXL text encoder, TAEHV decoder).
+1. Create → **Video**. On a smaller PC: "Video isn't available on this PC" with the reason, and **Make images instead**.
+2. **Download video pack** → progress, **Pause download**, close and reopen → **Resume download** continues where it stopped.
+3. First clip: "a red fox trotting through snow", Photo, Landscape, 2 sec → the clip plays in a loop. Record the time to the
+   first clip (it includes "Loading the video model", which reads about 7 GB from disk) and the time for the next clips.
+4. Then 5 sec and Portrait. Record time per clip, peak dedicated GPU memory and peak RAM of `sd-server.exe`.
+5. The MP4 is in `Pictures\OwnGen`; it must play in the Films & TV / Media Player app and upload to a phone or WhatsApp.
+6. **Cancel** during a clip → stops, nothing saved; the next clip works. Switch back to **Image** → pictures still work
+   (the engine restarts for the other mode, so the first picture after a clip takes longer).
+7. History: the clip shows with a poster frame, plays in the details, **Use these settings** goes back to Video.
+8. Settings → Video model → **Remove video pack** frees the space; Create → Video offers the download again.
+
+Report **Copy diagnostics**: each clip has a line like
+`video: 832x480 33 frames · total 41.0s (engine 38.2s: prompt 3.1s, sampling 12.0s, decode 5.0s; MP4 300 ms, hardware) · GPU memory in use …`
+("hardware" or "software" is the MP4 encoder that Windows offered).
+
+### Trying video on a 4 GB card (test only)
+Video is switched off below 6 GB. To test whether it works anyway on a 4 GB laptop:
+1. Close OwnGen. In the folder that holds `OwnGen.exe`, create an empty text file named `owngen-video.txt`.
+2. Open OwnGen. The Create screen shows a "Test mode" note and Create → Video offers the download (about 7.8 GB; check free disk space).
+3. Make one 2-second Landscape clip with the fox prompt, then one 5-second clip. "Ran out of memory" or a clip that takes
+   more than about 10 minutes is a useful result too: send the diagnostics either way.
+4. To switch it off again, delete `owngen-video.txt`. To free the space, Settings → **Remove video pack** first.
 
 ## Testing a different model pack by hand (0.4.1+)
 

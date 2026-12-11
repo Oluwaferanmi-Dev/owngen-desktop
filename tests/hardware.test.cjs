@@ -82,3 +82,27 @@ test("a forced pack changes the pack and adds a warning, but sizes still follow 
   assert.ok(forced.warnings.some((w) => /chosen by hand/.test(w)));
   assert.equal(hw.assess([gpu({})], 16 * GB, { pack: "bogus" }).limits.tier, "low");
 });
+
+test("video: offered on 6 GB cards and up, explained on 4 GB cards", () => {
+  assert.equal(hw.assess([gpu({ vramMb: 8192 })], 16 * GB).video.ok, true);
+  const small = hw.assess([gpu({ vramMb: 4096 })], 16 * GB);
+  assert.equal(small.ok, true, "images still work");
+  assert.equal(small.video.ok, false);
+  assert.match(small.video.reason, /6 GB/);
+  assert.equal(hw.assess([], 16 * GB).video.ok, false);
+});
+test("video test switch: OWNGEN_VIDEO or owngen-video.txt allow video on a 4 GB card, with a warning", () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  assert.equal(hw.videoOverride(null, { OWNGEN_VIDEO: "1" }), true);
+  assert.equal(hw.videoOverride(null, { OWNGEN_VIDEO: "on" }), true);
+  assert.equal(hw.videoOverride(null, { OWNGEN_VIDEO: "0" }), false);
+  assert.equal(hw.videoOverride(null, {}), false);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "og-v-"));
+  assert.equal(hw.videoOverride(dir, {}), false);
+  fs.writeFileSync(path.join(dir, "owngen-video.txt"), "");
+  assert.equal(hw.videoOverride(dir, {}), true);
+  const r = hw.assess([gpu({ vramMb: 4096 })], 16 * GB, { video: true });
+  assert.equal(r.video.ok, true);
+  assert.equal(r.video.forced, true);
+  assert.ok(r.warnings.some((w) => /Test mode: video/.test(w)));
+});

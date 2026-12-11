@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { Button } from "./ui";
+import { Button, ConfirmButton } from "./ui";
+import type { VideoInfo } from "./types";
 import { Icon } from "./icons";
 
-export function SettingsPanel({ version, tierLabel, ready, onRepair, onClose }:
-  { version: string; tierLabel: string; ready: boolean; onRepair: () => void; onClose: () => void }) {
+export function SettingsPanel({ version, tierLabel, ready, video, onRepair, onRefresh, onClose }:
+  { version: string; tierLabel: string; ready: boolean; video: VideoInfo; onRepair: () => void; onRefresh: () => void; onClose: () => void }) {
+  const [videoError, setVideoError] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -22,6 +24,17 @@ export function SettingsPanel({ version, tierLabel, ready, onRepair, onClose }:
         <p className="small">Z-Image-Turbo · <strong>{tierLabel}</strong> pack for your GPU</p>
         <p className="muted small">Runs on your PC with stable-diffusion.cpp. Nothing you type or create is uploaded.{" "}
           <button type="button" className="link" onClick={() => void api().openLink("modelLicense")}>About the model</button></p>
+      </section>
+      <section className="pop-section">
+        <div className="pop-label"><Icon name="film" size={16} /> Video model <span className="labs-tag">Beta</span></div>
+        <p className="small">Wan 2.2 5B (FastWan) · <strong>{!video.ok ? "not available on this PC" : video.installed ? `installed, ${(video.totalBytes / 1e9).toFixed(1)} GB` : video.installing ? "downloading" : "not downloaded"}</strong></p>
+        <p className="muted small">{!video.ok ? video.reason : "Download it from Create → Video."}{" "}
+          <button type="button" className="link" onClick={() => void api().openLink("videoModelLicense")}>About the model</button></p>
+        {video.installed && (
+          <ConfirmButton label="Remove video pack" confirmLabel={`Delete ${(video.totalBytes / 1e9).toFixed(1)} GB of video files`}
+            onConfirm={async () => { const r = await api().video.remove(); if (r.ok) onRefresh(); else setVideoError(r.message); }} />
+        )}
+        {videoError && <p className="small" role="alert">{videoError}</p>}
       </section>
       <section className="pop-section actions stack">
         <Button icon="folder" onClick={() => void api().openFolder()}>Open images folder</Button>

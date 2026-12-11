@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("owngen", {
   warmup: call("engine:warmup"),
   generate: call("gen:start"),
   cancelGeneration: call("gen:cancel"),
+  video: { install: call("video:install"), cancel: call("video:cancel"), remove: call("video:remove"), generate: call("video:start") },
   history: {
     list: call("history:list"), image: call("history:image"), reveal: call("history:reveal"),
     open: call("history:open"), saveAs: call("history:saveAs"), copy: call("history:copy"),
@@ -27,4 +28,5 @@ contextBridge.exposeInMainWorld("owngen", {
   onSetup: subscribe("setup:event"),
   onGeneration: subscribe("gen:event"),
   onEngine: subscribe("engine:status"),
+  onVideoPack: subscribe("video:event"),
 });

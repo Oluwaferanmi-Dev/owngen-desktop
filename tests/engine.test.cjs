@@ -191,3 +191,61 @@ test("stageTimes reads per-stage seconds from the engine output, using the last 
   assert.deepEqual(stageTimes(""), { prompt: null, sampling: null, decode: null });
   assert.deepEqual(stageTimes(undefined), { prompt: null, sampling: null, decode: null });
 });
+
+function mkVideo({ env = {}, lora = true } = {}) {
+  const dir = tmp();
+  const f = (n) => { const p = path.join(dir, n); fs.writeFileSync(p, "x"); return p; };
+  const args = ["--diffusion-model", f("wan.gguf"), "--t5xxl", f("umt5.gguf"), "--tae", f("taew2_2.safetensors"), "--lora-model-dir", dir, "--offload-to-cpu"];
+  if (lora) f("fastwan.safetensors");
+  return track(new Engine({ exe: process.execPath, prefixArgs: [FAKE], args, cwd: dir, keyDir: path.join(dir, "keys"), env, pollMs: 20, startupMs: 15000 }));
+}
+const recipe = { lora: "fastwan.safetensors", steps: 3, sampler: "lcm", sigmas: [1, 0.757, 0.522, 0], fps: 16 };
+const vreq = { prompt: "a fox trotting through snow", width: 832, height: 480, frames: 33, fps: 16, seed: 9 };
+
+test("video: makes a clip as an AVI of JPEG frames, with progress for the 3 steps", async () => {
+  const avi = require("../lib/avi.cjs");
+  const e = mkVideo({ env: { OWNGEN_FAKE_STEP_DELAY: "0.03" } }), events = [];
+  const r = await e.generateVideo(vreq, { recipe, onEvent: (ev) => events.push(ev) });
+  const clip = avi.parse(r.avi);
+  assert.equal(clip.frames.length, 33);
+  assert.equal(r.frames, 33);
+  assert.equal(r.fps, 16);
+  assert.equal(r.seed, 9);
+  for (const f of clip.frames) assert.equal(f.readUInt16BE(0), 0xffd8, "each frame is a JPEG");
+  assert.deepEqual(events.filter((ev) => ev.stage === "generating").at(-1), { event: "progress", stage: "generating", step: 3, total: 3 });
+  assert.equal(events.at(-1).stage, "finishing");
+  // Diagnostics still find the stage times after the long progress bars of a video job.
+  assert.deepEqual(stageTimes(e.jobTimes), { prompt: 7.39, sampling: 31.32, decode: 3.64 });
+  // The video model loads after the text encoder: the stage must not flick to "drawing" and back to "loading".
+  const firstStep = events.findIndex((ev) => ev.event === "progress" && ev.stage === "generating");
+  assert.ok(firstStep > 0);
+  assert.ok(!events.slice(0, firstStep).some((ev) => ev.stage === "generating"), JSON.stringify(events.slice(0, firstStep)));
+  // ...and once drawing has started, the decoder loading late is "finishing", never "drawing" or "loading" again.
+  const after = events.slice(firstStep);
+  assert.ok(after.every((ev) => ev.event === "progress" || ev.stage === "finishing"), JSON.stringify(after));
+});
+test("video: the request carries the FastWan recipe (LoRA, LCM, sigmas) and asks for AVI", async () => {
+  const e = mkVideo();
+  await e.start();
+  const seen = [];
+  const orig = global.fetch;
+  global.fetch = async (url, opts) => { if (/vid_gen$/.test(url)) seen.push(JSON.parse(opts.body)); return orig(url, opts); };
+  try { await e.generateVideo({ ...vreq, frames: 81 }, { recipe }); } finally { global.fetch = orig; }
+  const b = seen[0];
+  assert.equal(b.output_format, "avi");
+  assert.equal(b.video_frames, 81);
+  assert.equal(b.fps, 16);
+  assert.deepEqual(b.sample_params, { sample_method: "lcm", sample_steps: 3, custom_sigmas: [1, 0.757, 0.522, 0], guidance: { txt_cfg: 1 } });
+  assert.deepEqual(b.lora, [{ path: "fastwan.safetensors", multiplier: 1 }]);
+});
+test("video: a missing LoRA fails the clip with a clear error", async () => {
+  const e = mkVideo({ lora: false });
+  await assert.rejects(e.generateVideo(vreq, { recipe }), (err) => err.code === "generation_failed" && /clip could not be generated/.test(err.message));
+});
+test("an engine started for video refuses image requests (the app must restart it)", async () => {
+  const e = mkVideo();
+  await assert.rejects(e.generate(req), (err) => err.code === "bad_params");
+});
+test("video progress: tiling is part of finishing", () => {
+  assert.deepEqual(mapProgress({ stage: "tiling", completed: 2, total: 10 }), { event: "stage", stage: "finishing" });
+});
